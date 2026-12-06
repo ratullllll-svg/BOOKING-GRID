@@ -1,0 +1,591 @@
+import React, { useMemo } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import {
+  BellRing,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
+  FileSearch,
+  FileText,
+  Receipt,
+  Trash2,
+} from 'lucide-react';
+import type {
+  EntityProfile,
+  FabricRow,
+  RightPanelTab,
+  TrimsRow,
+  TrimsViewMode,
+} from '../types';
+import { fmtNum, fmtShortDate, getEntityAlerts } from '../utils/merchLogic';
+
+interface TrimsGridViewProps {
+  allRows: TrimsRow[];
+  filteredRows: TrimsRow[];
+  fabricRows: FabricRow[];
+  supplierProfiles: Record<string, EntityProfile>;
+  millProfiles: Record<string, EntityProfile>;
+  viewMode: TrimsViewMode;
+  onChangeViewMode: (mode: TrimsViewMode) => void;
+  collapsedGroups: Record<string, boolean>;
+  onToggleGroup: (key: string) => void;
+  onToggleAllGroups: (collapse: boolean) => void;
+  showColFilters: boolean;
+  colFilters: Record<string, string>;
+  onColFilterChange: (key: string, val: string) => void;
+  onUpdateCell: <K extends keyof TrimsRow>(rowId: string, field: K, value: TrimsRow[K]) => void;
+  onCycleFlag: (rowId: string) => void;
+  onAddRowForSupplier: (supplierName: string) => void;
+  onDeleteRow: (rowId: string) => void;
+  onOpenRightPanel: (supplierName: string, tab: RightPanelTab) => void;
+}
+
+export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
+  allRows,
+  filteredRows,
+  fabricRows,
+  supplierProfiles,
+  millProfiles,
+  viewMode,
+  onChangeViewMode,
+  collapsedGroups,
+  onToggleGroup,
+  onToggleAllGroups,
+  showColFilters,
+  colFilters,
+  onColFilterChange,
+  onUpdateCell,
+  onCycleFlag,
+  onAddRowForSupplier,
+  onDeleteRow,
+  onOpenRightPanel,
+}) => {
+  const prefersReducedMotion = useReducedMotion();
+  const totalActQty = useMemo(
+    () => filteredRows.reduce((acc, r) => acc + (Number(r.actBookingQty) || 0), 0),
+    [filteredRows]
+  );
+
+  const groupedBySupplier = useMemo(() => {
+    const map: Record<string, TrimsRow[]> = {};
+    for (const r of filteredRows) {
+      const s = (r.supplier || 'Unassigned Supplier').trim();
+      if (!map[s]) map[s] = [];
+      map[s].push(r);
+    }
+    return Object.keys(map)
+      .sort()
+      .map((supName) => ({ supName, rows: map[supName] }));
+  }, [filteredRows]);
+
+  const renderColFilter = (key: string) => (
+    <input
+      type="text"
+      aria-label={`Filter ${key}`}
+      value={colFilters[key] || ''}
+      onChange={(e) => onColFilterChange(key, e.target.value)}
+      placeholder="Filter..."
+      className="w-full px-1.5 py-0.5 text-[11px] bg-white border border-slate-300 rounded font-normal focus:outline-none focus:border-blue-500"
+    />
+  );
+
+  const renderRow = (r: TrimsRow) => {
+    const rowCls =
+      r.rowColor === 'green' ? 'row-green' : r.rowColor === 'red' ? 'row-red' : 'row-default';
+    const dotCls =
+      r.rowColor === 'green'
+        ? 'bg-emerald-600 border-emerald-800'
+        : r.rowColor === 'red'
+          ? 'bg-rose-600 border-rose-800'
+          : 'bg-white border-slate-400';
+
+    const rowTag = r.itemCode || r.itemName || r.id;
+
+    return (
+      <tr key={r.id} className={rowCls}>
+        <td className="grid-cell text-center">
+          <button
+            type="button"
+            aria-label={`Toggle flag for trim ${rowTag}`}
+            onClick={() => onCycleFlag(r.id)}
+            title="Cycle Row Flag"
+            className={`w-3 h-3 rounded-full border ${dotCls} cursor-pointer inline-block`}
+          />
+        </td>
+        <td className="grid-cell">
+          <div className="flex items-center h-full">
+            <input
+              type="text"
+              aria-label={`Supplier for ${rowTag}`}
+              className="cell-input font-semibold"
+              value={r.supplier}
+              onChange={(e) => onUpdateCell(r.id, 'supplier', e.target.value)}
+            />
+            {viewMode === 'flat' && (
+              <button
+                type="button"
+                onClick={() => onOpenRightPanel(r.supplier, 'inDate')}
+                className="px-1.5 text-[10px] font-semibold text-indigo-700 hover:underline cursor-pointer shrink-0"
+              >
+                PI
+              </button>
+            )}
+          </div>
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            aria-label={`Item name for ${rowTag}`}
+            className="cell-input"
+            value={r.itemName}
+            onChange={(e) => onUpdateCell(r.id, 'itemName', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            aria-label={`Item code for ${rowTag}`}
+            className="cell-input font-mono text-[11px]"
+            value={r.itemCode}
+            onChange={(e) => onUpdateCell(r.id, 'itemCode', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            aria-label={`Material description for ${rowTag}`}
+            className="cell-input"
+            value={r.materialDesc}
+            onChange={(e) => onUpdateCell(r.id, 'materialDesc', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            aria-label={`Color for ${rowTag}`}
+            className="cell-input"
+            value={r.color}
+            onChange={(e) => onUpdateCell(r.id, 'color', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            aria-label={`Gender for ${rowTag}`}
+            className="cell-input"
+            value={r.gender}
+            onChange={(e) => onUpdateCell(r.id, 'gender', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            aria-label={`Measurement for ${rowTag}`}
+            className="cell-input"
+            value={r.measurement}
+            onChange={(e) => onUpdateCell(r.id, 'measurement', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="number"
+            step="any"
+            aria-label={`Garments quantity for ${rowTag}`}
+            className="cell-input text-right font-mono tabular-nums"
+            value={r.gmtsQty}
+            onChange={(e) => onUpdateCell(r.id, 'gmtsQty', parseFloat(e.target.value) || 0)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="number"
+            step="any"
+            aria-label={`Qty per garment for ${rowTag}`}
+            className="cell-input text-right font-mono tabular-nums"
+            value={r.qtyPerGmts}
+            onChange={(e) => onUpdateCell(r.id, 'qtyPerGmts', parseFloat(e.target.value) || 0)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="number"
+            step="any"
+            aria-label={`Calculated quantity for ${rowTag}`}
+            className="cell-input text-right font-mono font-semibold tabular-nums"
+            value={r.qty}
+            onChange={(e) => onUpdateCell(r.id, 'qty', parseFloat(e.target.value) || 0)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="number"
+            step="any"
+            aria-label={`Estimated booking qty for ${rowTag}`}
+            className="cell-input text-right font-mono tabular-nums"
+            value={r.estBookingQty}
+            onChange={(e) => onUpdateCell(r.id, 'estBookingQty', parseFloat(e.target.value) || 0)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="number"
+            step="any"
+            aria-label={`Actual booking qty for ${rowTag}`}
+            className="cell-input text-right font-mono font-semibold tabular-nums"
+            value={r.actBookingQty}
+            onChange={(e) => onUpdateCell(r.id, 'actBookingQty', parseFloat(e.target.value) || 0)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            aria-label={`Store comments for ${rowTag}`}
+            className="cell-input"
+            value={r.storeComments}
+            onChange={(e) => onUpdateCell(r.id, 'storeComments', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="date"
+            aria-label={`Booking date for ${rowTag}`}
+            className="cell-input"
+            value={r.bookingDate}
+            onChange={(e) => onUpdateCell(r.id, 'bookingDate', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell text-center">
+          <button
+            type="button"
+            aria-label={`Delete trim row ${rowTag}`}
+            onClick={() => onDeleteRow(r.id)}
+            title="Delete Row"
+            className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </td>
+      </tr>
+    );
+  };
+
+  return (
+    <>
+      {/* Sub-Bar */}
+      <div className="bg-white/60 backdrop-blur-md border-b border-slate-900/8 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="liquid-glass-track flex items-center p-0.5 rounded-full text-[11px] font-semibold">
+            {(
+              [
+                { id: 'supplier_cat', label: 'Supplier → Cat' },
+                { id: 'supplier', label: 'By Supplier' },
+                { id: 'flat', label: 'Flat Grid' },
+              ] as const
+            ).map((opt) => {
+              const active = viewMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeViewMode(opt.id)}
+                  className={`relative px-3 py-1 rounded-full cursor-pointer transition-colors ${
+                    active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="trimsViewLens"
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0 }
+                          : { type: 'spring', stiffness: 480, damping: 36 }
+                      }
+                      className="liquid-glass-lens absolute inset-0 rounded-full"
+                    />
+                  )}
+                  <span className="relative z-10">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {viewMode !== 'flat' && (
+            <div className="flex items-center gap-2 text-[11px]">
+              <button
+                type="button"
+                onClick={() => onToggleAllGroups(false)}
+                className="font-semibold text-[#0071e3] hover:underline cursor-pointer"
+              >
+                Expand All
+              </button>
+              <span className="text-slate-300" aria-hidden="true">
+                |
+              </span>
+              <button
+                type="button"
+                onClick={() => onToggleAllGroups(true)}
+                className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+              >
+                Collapse All
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 text-[11px] font-mono text-slate-600 tabular-nums">
+          <span>
+            Rows: <strong className="text-slate-900">{filteredRows.length}</strong> /{' '}
+            {allRows.length}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            Act. Book Qty: <strong className="text-slate-900">{fmtNum(totalActQty)}</strong>
+          </span>
+        </div>
+      </div>
+
+      {/* Main Scrollable Grid */}
+      <div className="flex-1 overflow-auto thin-scroll relative">
+        <table className="border-collapse w-max min-w-full text-xs">
+          <thead className="sticky-thead">
+            <tr className="bg-slate-100/90 backdrop-blur-md text-[11px] font-semibold text-slate-700 border-b border-slate-300/80">
+              <th className="border-r border-slate-200 px-1.5 py-2 text-center w-[38px]">Flag</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left w-[126px]">Supplier</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left w-[114px]">Item Name</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left w-[94px]">Item Code</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left w-[192px]">
+                Material Description
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left w-[108px]">Color</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left w-[72px]">Gender</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left w-[86px]">
+                Measurement
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-right w-[84px]">Gmts Qty</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-right w-[74px]">Qty/Gmts</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-right w-[80px]">Qty</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-right w-[86px]">Est. Book</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-right w-[86px]">Act. Book</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left w-[144px]">
+                Store Comments
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left w-[110px]">
+                Booking Date
+              </th>
+              <th className="px-1.5 py-2 text-center w-[38px]" aria-label="Actions" />
+            </tr>
+            {showColFilters && (
+              <tr className="bg-slate-50 border-b border-slate-300">
+                <th className="border-r border-slate-200 p-1" />
+                <th className="border-r border-slate-200 p-1">{renderColFilter('supplier')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('itemName')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('itemCode')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('materialDesc')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('color')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('gender')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('measurement')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('gmtsQty')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('qtyPerGmts')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('qty')}</th>
+                <th className="border-r border-slate-200 p-1">
+                  {renderColFilter('estBookingQty')}
+                </th>
+                <th className="border-r border-slate-200 p-1">
+                  {renderColFilter('actBookingQty')}
+                </th>
+                <th className="border-r border-slate-200 p-1">
+                  {renderColFilter('storeComments')}
+                </th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('bookingDate')}</th>
+                <th className="p-1" />
+              </tr>
+            )}
+          </thead>
+          <tbody>
+            {filteredRows.length === 0 ? (
+              <tr>
+                <td colSpan={16} className="py-16 text-center text-slate-500 bg-white">
+                  No trims rows match current filters.
+                </td>
+              </tr>
+            ) : viewMode === 'flat' ? (
+              filteredRows.map(renderRow)
+            ) : (
+              groupedBySupplier.map(({ supName, rows: sRows }) => {
+                const gKey = `sup::${supName}`;
+                const collapsed = Boolean(collapsedGroups[gKey]);
+                const alerts = getEntityAlerts(
+                  'supplier',
+                  supName,
+                  supplierProfiles,
+                  millProfiles,
+                  fabricRows
+                );
+                const totalAct = sRows.reduce((acc, x) => acc + (Number(x.actBookingQty) || 0), 0);
+
+                // Category sub-grouping when viewMode === 'supplier_cat'
+                const catEntries: [string, TrimsRow[]][] =
+                  viewMode === 'supplier_cat'
+                    ? Object.entries(
+                        sRows.reduce<Record<string, TrimsRow[]>>((acc, r) => {
+                          const c = (r.itemName || 'General').trim();
+                          if (!acc[c]) acc[c] = [];
+                          acc[c].push(r);
+                          return acc;
+                        }, {})
+                      ).sort(([a], [b]) => a.localeCompare(b))
+                    : [];
+
+                return (
+                  <React.Fragment key={supName}>
+                    <tr className="bg-slate-200/60 backdrop-blur-sm border-b border-slate-300/75">
+                      <td colSpan={16} className="p-0">
+                        <div className="sticky left-0 inline-flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5">
+                          <div className="flex items-center gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => onToggleGroup(gKey)}
+                              className="flex items-center gap-1.5 font-bold text-xs text-slate-900 cursor-pointer"
+                            >
+                              {collapsed ? (
+                                <ChevronRight className="w-3.5 h-3.5 text-slate-600" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-600" />
+                              )}
+                              <span>{supName}</span>
+                            </button>
+                            <span className="text-[11px] font-mono text-slate-600 tabular-nums">
+                              {sRows.length} items · Qty {fmtNum(totalAct)}
+                            </span>
+                            {alerts.isInhouse && (
+                              <>
+                                <span aria-hidden="true" className="text-slate-400">
+                                  ·
+                                </span>
+                                <span className="text-[11px] font-semibold text-emerald-800">
+                                  Inhouse {fmtShortDate(alerts.profile.inhouseDate)}
+                                </span>
+                              </>
+                            )}
+                            {alerts.missingPickup && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenRightPanel(supName, 'inDate')}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-orange-100/90 border border-orange-300/80 text-orange-900 text-[10px] font-bold cursor-pointer hover:bg-orange-200 transition-colors"
+                              >
+                                <span className="w-2 h-2 rounded-full bg-orange-500 orange-dot-pulse" />
+                                <span>Pickup Missing</span>
+                              </button>
+                            )}
+                            {alerts.etaArrived && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenRightPanel(supName, 'inDate')}
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-100/90 border border-sky-300/80 text-sky-900 text-[10px] font-bold cursor-pointer hover:bg-sky-200 transition-colors"
+                              >
+                                <BellRing className="w-3 h-3" />
+                                <span>ETA Arrived</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <span
+                            className="h-4 w-px bg-slate-900/12 hidden sm:inline-block"
+                            aria-hidden="true"
+                          />
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onOpenRightPanel(supName, 'inDate')}
+                              aria-label={`${supName} In Date`}
+                              className="mac-btn-glass px-2.5 py-1 rounded-full text-indigo-800 text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Calendar className="w-3 h-3" />
+                              <span>In Date</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenRightPanel(supName, 'pi')}
+                              aria-label={`${supName} PI`}
+                              className="mac-btn-glass px-2.5 py-1 rounded-full text-emerald-800 text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1 font-mono tabular-nums"
+                            >
+                              <Receipt className="w-3 h-3" />
+                              <span>
+                                PI{alerts.profile.piValue ? ` ($${fmtNum(alerts.profile.piValue)})` : ''}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenRightPanel(supName, 'docs')}
+                              aria-label={`${supName} Docs`}
+                              className="mac-btn-glass px-2.5 py-1 rounded-full text-amber-800 text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <FileText className="w-3 h-3" />
+                              <span>Docs</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenRightPanel(supName, 'analyzer')}
+                              aria-label={`${supName} PI Analyzer`}
+                              className="mac-btn-glass px-2.5 py-1 rounded-full text-[#005bb5] text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <FileSearch className="w-3 h-3" />
+                              <span>PI Analyzer</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onAddRowForSupplier(supName)}
+                              aria-label={`Add trim item to ${supName}`}
+                              className="mac-btn-dark px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                            >
+                              + Item
+                            </button>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+
+                    {!collapsed &&
+                      (viewMode === 'supplier_cat'
+                        ? catEntries.map(([cat, cRows]) => {
+                            const cKey = `supcat::${supName}::${cat}`;
+                            const cCollapsed = Boolean(collapsedGroups[cKey]);
+                            return (
+                              <React.Fragment key={cKey}>
+                                <tr className="bg-white/75 border-b border-slate-200/80">
+                                  <td colSpan={16} className="p-0">
+                                    <div className="sticky left-0 inline-flex items-center pl-7 pr-3 py-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => onToggleGroup(cKey)}
+                                        className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer"
+                                      >
+                                        {cCollapsed ? (
+                                          <ChevronRight className="w-3 h-3 text-slate-500" />
+                                        ) : (
+                                          <ChevronDown className="w-3 h-3 text-slate-500" />
+                                        )}
+                                        <span>{cat}</span>
+                                        <span className="font-mono text-[10px] font-normal text-slate-500 tabular-nums">
+                                          ({cRows.length})
+                                        </span>
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                                {!cCollapsed && cRows.map(renderRow)}
+                              </React.Fragment>
+                            );
+                          })
+                        : sRows.map(renderRow))}
+                  </React.Fragment>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+};

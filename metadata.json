@@ -1,0 +1,8 @@
+{
+  "name": "MERCHGRID — Trims & Fabric Mill Booking Grid",
+  "description": "Garments supplier and fabric mill merchandising booking grid with checkbox auto-fill inhouse receiving, supplier/mill PI and document panels, live pickup/ETA alerts, and Excel import/export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

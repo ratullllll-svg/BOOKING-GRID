@@ -1,0 +1,466 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "User merchandising workspace settings and bulk receiving configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the workspace owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "activePage": {
+          "type": "string",
+          "description": "Currently active merchandising page view.",
+          "enum": ["fabric", "trims", "summary"],
+          "maxLength": 16
+        },
+        "bulkDate": {
+          "type": "string",
+          "description": "Default bulk inhouse ISO date.",
+          "maxLength": 20
+        },
+        "bulkPersonName": {
+          "type": "string",
+          "description": "Default receiver name for bulk fabric inhouse actions.",
+          "maxLength": 80
+        },
+        "bulkAutoQty": {
+          "type": "boolean",
+          "description": "Whether bulk auto-fill copies booking quantity into receiving quantity."
+        },
+        "bulkCustomQty": {
+          "type": "string",
+          "description": "Custom quantity string when bulkAutoQty is disabled.",
+          "maxLength": 24
+        },
+        "bulkQuality": {
+          "type": "string",
+          "description": "Default receiving quality status.",
+          "enum": ["Pass / OK", "Pending QC", "Minor Issue", "Hold", "Reject"],
+          "maxLength": 32
+        },
+        "bulkAutoFillOnCheck": {
+          "type": "boolean",
+          "description": "Whether checking a fabric row immediately fills inhouse fields."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "activePage",
+        "bulkDate",
+        "bulkPersonName",
+        "bulkAutoQty",
+        "bulkCustomQty",
+        "bulkQuality",
+        "bulkAutoFillOnCheck",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FabricRow": {
+      "title": "FabricRow",
+      "description": "Individual fabric mill booking and inhouse receiving record.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pc5": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "colorwayCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "gender": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "contentDesc": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "materialCode": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lookColor": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "mill": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "unitsToBook": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "bookingQty": {
+          "type": "number"
+        },
+        "update": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "readyDate": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "inhouseDate": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "receivedBy": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "receivingQty": {
+          "type": "number"
+        },
+        "hasReceivingQty": {
+          "type": "boolean"
+        },
+        "receivingQuality": {
+          "type": "string",
+          "enum": ["Pass / OK", "Pending QC", "Minor Issue", "Hold", "Reject"],
+          "maxLength": 32
+        },
+        "rowColor": {
+          "type": "string",
+          "enum": ["default", "green", "red"],
+          "maxLength": 16
+        },
+        "season": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "buyer": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "pc5",
+        "colorwayCode",
+        "gender",
+        "contentDesc",
+        "materialCode",
+        "lookColor",
+        "mill",
+        "unitsToBook",
+        "bookingQty",
+        "update",
+        "readyDate",
+        "inhouseDate",
+        "receivedBy",
+        "receivingQty",
+        "hasReceivingQty",
+        "receivingQuality",
+        "rowColor",
+        "season",
+        "buyer",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TrimsRow": {
+      "title": "TrimsRow",
+      "description": "Individual trims supplier booking and consumption record.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplier": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "itemName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "itemCode": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "materialDesc": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "gender": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "measurement": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "gmtsQty": {
+          "type": "number"
+        },
+        "qtyPerGmts": {
+          "type": "number"
+        },
+        "qty": {
+          "type": "number"
+        },
+        "estBookingQty": {
+          "type": "number"
+        },
+        "actBookingQty": {
+          "type": "number"
+        },
+        "storeComments": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "bookingDate": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "rowColor": {
+          "type": "string",
+          "enum": ["default", "green", "red"],
+          "maxLength": 16
+        },
+        "season": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "buyer": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "supplier",
+        "itemName",
+        "itemCode",
+        "materialDesc",
+        "color",
+        "gender",
+        "measurement",
+        "gmtsQty",
+        "qtyPerGmts",
+        "qty",
+        "estBookingQty",
+        "actBookingQty",
+        "storeComments",
+        "bookingDate",
+        "rowColor",
+        "season",
+        "buyer",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EntityProfile": {
+      "title": "EntityProfile",
+      "description": "Supplier or Fabric Mill schedule, PI, payment, and shipping document profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["supplier", "mill"],
+          "maxLength": 16
+        },
+        "entityName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "itemLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "bookingDate": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "estReadyDate": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "actReadyDate": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "pickupDate": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "eta": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "inhouseDate": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "piNo": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "piValue": {
+          "type": "number"
+        },
+        "piStatus": {
+          "type": "string",
+          "enum": ["Pending", "Received", "Checked", "Revised", "Approved"],
+          "maxLength": 32
+        },
+        "piEbsStatus": {
+          "type": "string",
+          "enum": ["Pending", "Done", "N/A"],
+          "maxLength": 24
+        },
+        "piEbsRef": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["LC Shared", "RTGS Shared", "TT Shared", "Pending"],
+          "maxLength": 32
+        },
+        "ttFileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "docsShared": {
+          "type": "string",
+          "enum": ["Yes", "No", "Partial"],
+          "maxLength": 24
+        },
+        "packingListName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "reqMade": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "entityType",
+        "entityName",
+        "itemLabel",
+        "bookingDate",
+        "estReadyDate",
+        "actReadyDate",
+        "pickupDate",
+        "eta",
+        "inhouseDate",
+        "piNo",
+        "piValue",
+        "piStatus",
+        "piEbsStatus",
+        "piEbsRef",
+        "paymentStatus",
+        "ttFileName",
+        "docsShared",
+        "packingListName",
+        "reqMade",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Per-user merchandising workspace configuration keyed by owner UID."
+    },
+    "/workspaces/{workspaceId}/fabricRows/{rowId}": {
+      "schema": { "$ref": "#/entities/FabricRow" },
+      "description": "Fabric mill booking rows belonging to a user's workspace."
+    },
+    "/workspaces/{workspaceId}/trimsRows/{rowId}": {
+      "schema": { "$ref": "#/entities/TrimsRow" },
+      "description": "Trims supplier booking rows belonging to a user's workspace."
+    },
+    "/workspaces/{workspaceId}/entityProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/EntityProfile" },
+      "description": "Supplier and mill profiles (dates, PI, docs) belonging to a user's workspace."
+    }
+  }
+}

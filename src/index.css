@@ -1,0 +1,446 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --apple-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --apple-accent: #0071e3;
+  --glass-bg: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(246, 250, 255, 0.62) 100%
+  );
+  --glass-strong: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(248, 251, 255, 0.74) 100%
+  );
+  --glass-border: rgba(255, 255, 255, 0.82);
+  --glass-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.32),
+    0 12px 34px -12px rgba(15, 23, 42, 0.12),
+    0 2px 6px rgba(15, 23, 42, 0.04);
+  --glass-shadow-strong:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.35),
+    0 20px 48px -14px rgba(15, 23, 42, 0.16),
+    0 4px 12px rgba(15, 23, 42, 0.05);
+}
+
+html,
+body,
+#root {
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  color: #0b1220;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Luminous macOS Sequoia / Liquid Glass desktop lightscape */
+  background:
+    radial-gradient(ellipse 65% 55% at 8% 10%, rgba(125, 211, 252, 0.42), transparent 58%),
+    radial-gradient(ellipse 55% 50% at 92% 8%, rgba(167, 243, 208, 0.36), transparent 56%),
+    radial-gradient(ellipse 58% 50% at 82% 92%, rgba(253, 230, 138, 0.28), transparent 55%),
+    radial-gradient(ellipse 60% 52% at 24% 92%, rgba(196, 181, 253, 0.32), transparent 58%),
+    linear-gradient(155deg, #eef4fc 0%, #e4ecf8 48%, #edf2fa 100%);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* macOS Liquid Glass Surfaces */
+.liquid-glass {
+  background: var(--glass-bg);
+  backdrop-filter: blur(26px) saturate(195%) brightness(1.03);
+  -webkit-backdrop-filter: blur(26px) saturate(195%) brightness(1.03);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.liquid-glass-strong {
+  background: var(--glass-strong);
+  backdrop-filter: blur(32px) saturate(200%) brightness(1.04);
+  -webkit-backdrop-filter: blur(32px) saturate(200%) brightness(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow: var(--glass-shadow-strong);
+}
+
+.liquid-glass-workspace {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(255, 255, 255, 0.68) 100%
+  );
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.84);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.94),
+    0 14px 38px -14px rgba(15, 23, 42, 0.11),
+    0 2px 6px rgba(15, 23, 42, 0.04);
+}
+
+.liquid-glass-lens {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(244, 248, 255, 0.88) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 3px 10px -2px rgba(15, 23, 42, 0.11);
+}
+
+.liquid-glass-track {
+  background: rgba(15, 23, 42, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.liquid-glass-active-bar {
+  background: linear-gradient(
+    90deg,
+    rgba(232, 253, 245, 0.9) 0%,
+    rgba(235, 245, 255, 0.9) 100%
+  );
+  backdrop-filter: blur(22px) saturate(195%);
+  -webkit-backdrop-filter: blur(22px) saturate(195%);
+  border-color: rgba(16, 185, 129, 0.35);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 6px 20px -6px rgba(16, 185, 129, 0.16);
+}
+
+/* Tactile macOS Controls & Inputs */
+.mac-input {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(15, 23, 42, 0.11);
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.04),
+    0 1px 0 rgba(255, 255, 255, 0.85);
+  transition:
+    background-color 180ms var(--apple-ease),
+    border-color 180ms var(--apple-ease),
+    box-shadow 180ms var(--apple-ease);
+}
+
+.mac-input:hover {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.19);
+}
+
+.mac-input:focus {
+  outline: none;
+  background: #ffffff;
+  border-color: var(--apple-accent);
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.16);
+}
+
+.mac-btn-glass {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(246, 249, 255, 0.74) 100%
+  );
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 8px -3px rgba(15, 23, 42, 0.09);
+  transition:
+    transform 160ms var(--apple-ease),
+    background-color 160ms var(--apple-ease),
+    box-shadow 180ms var(--apple-ease),
+    border-color 160ms var(--apple-ease);
+}
+
+.mac-btn-glass:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.98);
+  border-color: rgba(15, 23, 42, 0.16);
+  transform: translateY(-0.5px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 5px 14px -4px rgba(15, 23, 42, 0.13);
+}
+
+.mac-btn-glass:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.mac-btn-primary {
+  background: linear-gradient(180deg, #1b86f6 0%, #0071e3 100%);
+  color: #ffffff;
+  border: 1px solid rgba(0, 88, 184, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 6px 16px -6px rgba(0, 113, 227, 0.5);
+  transition:
+    transform 160ms var(--apple-ease),
+    filter 160ms var(--apple-ease),
+    box-shadow 180ms var(--apple-ease);
+}
+
+.mac-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-0.5px);
+}
+
+.mac-btn-primary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.mac-btn-emerald {
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
+  border: 1px solid rgba(4, 120, 87, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 6px 16px -6px rgba(5, 150, 105, 0.48);
+  transition:
+    transform 160ms var(--apple-ease),
+    filter 160ms var(--apple-ease),
+    box-shadow 180ms var(--apple-ease);
+}
+
+.mac-btn-emerald:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-0.5px);
+}
+
+.mac-btn-emerald:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.mac-btn-dark {
+  background: linear-gradient(180deg, #273244 0%, #0f172a 100%);
+  color: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 6px 16px -6px rgba(15, 23, 42, 0.42);
+  transition:
+    transform 160ms var(--apple-ease),
+    filter 160ms var(--apple-ease);
+}
+
+.mac-btn-dark:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-0.5px);
+}
+
+.mac-btn-dark:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* macOS Translucent Pill Scrollbars */
+.thin-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.34);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  transition: background-color 180ms var(--apple-ease);
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.56);
+  background-clip: content-box;
+}
+
+/* Sticky table headers */
+.sticky-thead {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+/* Crisp spreadsheet cells with gentle Apple transitions */
+.grid-cell {
+  border-right: 1px solid rgba(203, 213, 225, 0.65);
+  border-bottom: 1px solid rgba(203, 213, 225, 0.65);
+  padding: 0;
+  height: 33px;
+  vertical-align: middle;
+  white-space: nowrap;
+  font-size: 12px;
+  transition: background-color 160ms var(--apple-ease);
+}
+
+/* Row Highlight States (preserving exact Excel Green / Red cues) */
+tr.row-default td {
+  background-color: rgba(255, 255, 255, 0.88);
+  color: #0b1220;
+}
+tr.row-default:hover td {
+  background-color: rgba(241, 246, 255, 0.94);
+}
+
+tr.row-green td {
+  background-color: rgba(226, 239, 218, 0.92);
+  color: #143618;
+}
+tr.row-green:hover td {
+  background-color: rgba(214, 233, 203, 0.96);
+}
+tr.row-green .grid-cell {
+  border-color: rgba(197, 223, 182, 0.9);
+}
+
+tr.row-red td {
+  background-color: rgba(255, 228, 230, 0.92);
+  color: #7f1d1d;
+}
+tr.row-red:hover td {
+  background-color: rgba(254, 205, 211, 0.96);
+}
+tr.row-red .grid-cell {
+  border-color: rgba(253, 164, 175, 0.9);
+}
+
+tr.row-selected td {
+  box-shadow:
+    inset 0 1px 0 rgba(0, 113, 227, 0.28),
+    inset 0 -1px 0 rgba(0, 113, 227, 0.28);
+}
+tr.row-selected td:first-child {
+  box-shadow: inset 3px 0 0 #0071e3;
+}
+
+/* Direct inline cell inputs */
+.cell-input {
+  width: 100%;
+  height: 100%;
+  padding: 0 7px;
+  background: transparent;
+  border: 1.5px solid transparent;
+  border-radius: 6px;
+  font-size: 12px;
+  color: inherit;
+  outline: none;
+  transition:
+    border-color 150ms var(--apple-ease),
+    background-color 150ms var(--apple-ease),
+    box-shadow 150ms var(--apple-ease);
+}
+.cell-input:focus {
+  border: 1.5px solid var(--apple-accent);
+  background-color: #ffffff !important;
+  color: #0b1220 !important;
+  box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.14);
+}
+input[type="date"].cell-input {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 0 5px;
+}
+
+/* Live overdue pickup warning dot */
+@keyframes pulseOrange {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.65);
+  }
+  50% {
+    transform: scale(1.12);
+    box-shadow: 0 0 0 5px rgba(249, 115, 22, 0);
+  }
+}
+.orange-dot-pulse {
+  animation: pulseOrange 1.8s infinite;
+}
+
+/* Excel Summary Table Styles with softer macOS borders */
+.excel-summary-table th {
+  background-color: #ffc000;
+  color: #0b1220;
+  border-right: 1px solid rgba(148, 163, 184, 0.65);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.8);
+  font-weight: 700;
+  font-size: 12px;
+  padding: 9px 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+.excel-summary-table th:last-child {
+  border-right: none;
+}
+.excel-summary-table td {
+  border-right: 1px solid rgba(203, 213, 225, 0.72);
+  border-bottom: 1px solid rgba(203, 213, 225, 0.72);
+  font-size: 12px;
+  padding: 7px 12px;
+  white-space: nowrap;
+  transition: background-color 160ms var(--apple-ease);
+}
+.excel-summary-table td:last-child {
+  border-right: none;
+}
+.excel-summary-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.excel-row-inhouse td {
+  background-color: rgba(226, 239, 218, 0.92);
+  color: #0b1220;
+}
+.excel-row-inhouse:hover td {
+  background-color: rgba(214, 233, 203, 0.96);
+}
+.excel-row-pending td {
+  background-color: rgba(255, 255, 255, 0.9);
+  color: #0b1220;
+}
+.excel-row-pending:hover td {
+  background-color: rgba(241, 246, 255, 0.95);
+}
+
+/* Quality Select Colors */
+.q-pass {
+  background-color: #dcfce7;
+  color: #166534;
+  border-color: #86efac;
+}
+.q-pending {
+  background-color: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+.q-minor {
+  background-color: #fef3c7;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+.q-hold {
+  background-color: #ffedd5;
+  color: #9a3412;
+  border-color: #fdba74;
+}
+.q-reject {
+  background-color: #fee2e2;
+  color: #991b1b;
+  border-color: #fca5a5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orange-dot-pulse {
+    animation: none;
+  }
+  .mac-btn-glass:hover,
+  .mac-btn-primary:hover,
+  .mac-btn-emerald:hover,
+  .mac-btn-dark:hover {
+    transform: none;
+  }
+}

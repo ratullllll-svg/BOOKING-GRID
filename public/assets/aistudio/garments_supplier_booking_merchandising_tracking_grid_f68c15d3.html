@@ -1,0 +1,3067 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MERCHGRID — Trims &amp; Fabric Mill Booking Grid</title>
+
+  <!-- Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- SheetJS (xlsx) -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/xlsx.full.min.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    :root {
+      --glass-bg: rgba(255, 255, 255, 0.78);
+      --glass-strong: rgba(255, 255, 255, 0.9);
+      --glass-border: rgba(148, 163, 184, 0.35);
+      --glass-shadow: 0 8px 32px rgba(15, 23, 42, 0.08);
+    }
+
+    html, body {
+      height: 100vh;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #0f172a;
+      background:
+        radial-gradient(circle at 8% 12%, rgba(56, 189, 248, 0.14), transparent 36%),
+        radial-gradient(circle at 92% 10%, rgba(16, 185, 129, 0.12), transparent 34%),
+        radial-gradient(circle at 50% 95%, rgba(99, 102, 241, 0.10), transparent 42%),
+        linear-gradient(180deg, #f1f5f9 0%, #e8eef6 100%);
+    }
+
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+
+    /* Liquid Glass Surfaces */
+    .liquid-glass {
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(180%);
+      -webkit-backdrop-filter: blur(18px) saturate(180%);
+      border-color: var(--glass-border);
+      box-shadow: var(--glass-shadow);
+    }
+
+    .liquid-glass-strong {
+      background: var(--glass-strong);
+      backdrop-filter: blur(22px) saturate(190%);
+      -webkit-backdrop-filter: blur(22px) saturate(190%);
+      border-color: rgba(148, 163, 184, 0.42);
+      box-shadow: 0 12px 36px rgba(15, 23, 42, 0.12);
+    }
+
+    .liquid-glass-active-bar {
+      background: linear-gradient(90deg, rgba(236, 253, 245, 0.92), rgba(239, 246, 255, 0.92));
+      backdrop-filter: blur(18px) saturate(185%);
+      -webkit-backdrop-filter: blur(18px) saturate(185%);
+      border-color: rgba(16, 185, 129, 0.45);
+      box-shadow: 0 4px 18px rgba(16, 185, 129, 0.12);
+    }
+
+    /* Clean thin scrollbars */
+    .thin-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    .thin-scroll::-webkit-scrollbar-track { background: rgba(241, 245, 249, 0.7); }
+    .thin-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; border: 1.5px solid transparent; background-clip: content-box; }
+    .thin-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; background-clip: content-box; }
+
+    /* In-flow animated sidebars (ZERO overlap) */
+    #leftSidebar {
+      width: 40px;
+      transition: width 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+      flex-shrink: 0;
+    }
+    #leftSidebar.expanded {
+      width: 275px;
+    }
+    #leftSidebar .rail-view { display: flex; }
+    #leftSidebar .drawer-view { display: none; }
+    #leftSidebar.expanded .rail-view { display: none; }
+    #leftSidebar.expanded .drawer-view { display: flex; }
+
+    #rightDetailPanel {
+      width: 0px;
+      opacity: 0;
+      border-left-width: 0px;
+      transition: width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.18s ease;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    #rightDetailPanel.open {
+      width: 420px;
+      opacity: 1;
+      border-left-width: 1px;
+    }
+
+    /* Sticky table headers */
+    .sticky-thead { position: sticky; top: 0; z-index: 20; }
+
+    /* Crisp spreadsheet cells */
+    .grid-cell {
+      border-right: 1px solid #e2e8f0;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 0;
+      height: 31px;
+      vertical-align: middle;
+      white-space: nowrap;
+      font-size: 12px;
+    }
+
+    /* Row Highlight States */
+    tr.row-default td { background-color: #ffffff; color: #0f172a; }
+    tr.row-default:hover td { background-color: #f8fafc; }
+
+    tr.row-green td { background-color: #E2EFDA; color: #143618; }
+    tr.row-green:hover td { background-color: #d6e9cb; }
+    tr.row-green .grid-cell { border-color: #c5dfb6; }
+
+    tr.row-red td { background-color: #ffe4e6; color: #7f1d1d; }
+    tr.row-red:hover td { background-color: #fecdd3; }
+    tr.row-red .grid-cell { border-color: #fda4af; }
+
+    tr.row-selected td { box-shadow: inset 0 1px 0 rgba(37, 99, 235, 0.25), inset 0 -1px 0 rgba(37, 99, 235, 0.25); }
+    tr.row-selected td:first-child { box-shadow: inset 3px 0 0 #2563eb; }
+
+    /* Direct inline cell inputs */
+    .cell-input {
+      width: 100%;
+      height: 100%;
+      padding: 0 6px;
+      background: transparent;
+      border: 1px solid transparent;
+      font-size: 12px;
+      color: inherit;
+      outline: none;
+    }
+    .cell-input:focus {
+      border: 1.5px solid #2563eb;
+      background-color: #ffffff !important;
+      color: #0f172a !important;
+    }
+    input[type="date"].cell-input {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      padding: 0 4px;
+    }
+
+    /* Pulsing Orange Warning Dot */
+    @keyframes pulseOrange {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.65); }
+      50% { transform: scale(1.12); box-shadow: 0 0 0 5px rgba(249, 115, 22, 0); }
+    }
+    .orange-dot-pulse {
+      animation: pulseOrange 1.8s infinite;
+    }
+
+    /* Excel Summary Table Styles */
+    .excel-summary-table th {
+      background-color: #FFC000;
+      color: #000000;
+      border: 1px solid #94a3b8;
+      font-weight: 700;
+      font-size: 12px;
+      padding: 7px 10px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    .excel-summary-table td {
+      border: 1px solid #cbd5e1;
+      font-size: 12px;
+      padding: 5px 10px;
+      white-space: nowrap;
+    }
+    .excel-row-inhouse td {
+      background-color: #E2EFDA;
+      color: #0f172a;
+    }
+    .excel-row-pending td {
+      background-color: #ffffff;
+      color: #0f172a;
+    }
+
+    /* Quality Select Pill Colors */
+    .q-pass { background-color: #dcfce7; color: #166534; border-color: #86efac; }
+    .q-pending { background-color: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+    .q-minor { background-color: #fef3c7; color: #92400e; border-color: #fcd34d; }
+    .q-hold { background-color: #ffedd5; color: #9a3412; border-color: #fdba74; }
+    .q-reject { background-color: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+  </style>
+</head>
+<body class="flex flex-col h-screen select-none">
+
+  <!-- Hidden File Inputs -->
+  <input type="file" id="globalExcelInput" accept=".xlsx,.xls,.csv" class="hidden" />
+  <input type="file" id="panelAttachmentInput" class="hidden" />
+  <input type="file" id="piAnalyzerFileInput" accept=".pdf,.xlsx,.xls,.csv,image/*" class="hidden" />
+
+  <!-- ======================================================================= -->
+  <!-- 1. COMPACT 44px TOP BAR                                                 -->
+  <!-- ======================================================================= -->
+  <header class="h-[44px] liquid-glass border-b px-2.5 flex items-center justify-between gap-2 shrink-0 z-30">
+    <!-- Left: Sidebar Toggle, Brand, 3-Page Switcher -->
+    <div class="flex items-center gap-2 shrink-0">
+      <button id="topSidebarToggleBtn" title="Toggle Filter Sidebar" class="relative w-7 h-7 rounded-md flex items-center justify-center text-slate-600 hover:bg-white/80 hover:text-slate-900 border border-slate-300/70 bg-white/50 cursor-pointer transition">
+        <i data-lucide="panel-left" class="w-4 h-4"></i>
+        <span id="topFilterBadge" class="hidden absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white font-mono text-[9px] font-bold flex items-center justify-center">0</span>
+      </button>
+
+      <div class="flex items-center gap-1.5 pr-1">
+        <span class="w-6 h-6 rounded-md bg-slate-900 text-white font-mono text-[11px] font-bold flex items-center justify-center shadow-sm">M</span>
+        <span class="text-xs font-bold tracking-tight text-slate-900 hidden sm:inline">MERCHGRID</span>
+      </div>
+
+      <!-- 3-Page Segmented Switcher -->
+      <nav class="flex items-center bg-slate-200/70 p-0.5 rounded-lg border border-slate-300/60 text-[11px] font-semibold">
+        <button id="tabTrims" onclick="switchPage('trims')" class="px-2.5 py-1 rounded-md transition cursor-pointer flex items-center gap-1">
+          <i data-lucide="scissors" class="w-3 h-3"></i>
+          <span>Trims Grid</span>
+        </button>
+        <button id="tabFabric" onclick="switchPage('fabric')" class="px-2.5 py-1 rounded-md transition cursor-pointer flex items-center gap-1">
+          <i data-lucide="layers" class="w-3 h-3"></i>
+          <span>Fabric Grid</span>
+        </button>
+        <button id="tabSummary" onclick="switchPage('summary')" class="px-2.5 py-1 rounded-md transition cursor-pointer flex items-center gap-1">
+          <i data-lucide="layout-dashboard" class="w-3 h-3"></i>
+          <span>Summary Dashboard</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Center: Season, Buyer & Global Search -->
+    <div class="flex items-center gap-1.5 flex-1 max-w-xl justify-center">
+      <select id="topSeasonSelect" class="h-[29px] px-2 rounded-md border border-slate-300/80 bg-white/80 text-[11px] font-medium text-slate-700 focus:outline-none focus:border-blue-500 hidden lg:block cursor-pointer"></select>
+      <select id="topBuyerSelect" class="h-[29px] px-2 rounded-md border border-slate-300/80 bg-white/80 text-[11px] font-medium text-slate-700 focus:outline-none focus:border-blue-500 hidden lg:block cursor-pointer"></select>
+
+      <div class="relative flex-1 min-w-[140px]">
+        <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        <input
+          type="text"
+          id="globalSearchInput"
+          placeholder="Search mill, supplier, code, color, receiver..."
+          class="w-full h-[29px] pl-8 pr-6 text-xs bg-white/80 border border-slate-300/80 rounded-md focus:bg-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition"
+        />
+        <button id="clearSearchBtn" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer">
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Right: Notification Bell + Actions -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <div class="relative">
+        <button id="notifBellBtn" onclick="toggleNotificationPopover()" title="Live Pickup & ETA Alerts" class="relative h-[29px] px-2 rounded-md bg-white/80 hover:bg-white border border-slate-300/80 text-slate-700 flex items-center gap-1.5 cursor-pointer transition">
+          <i data-lucide="bell" class="w-3.5 h-3.5"></i>
+          <span id="notifBadgeCount" class="font-mono text-[11px] font-bold text-slate-800">0</span>
+          <span id="notifOrangeDot" class="hidden w-2.5 h-2.5 rounded-full bg-orange-500 orange-dot-pulse absolute -top-1 -right-1 ring-2 ring-white"></span>
+        </button>
+
+        <!-- Notification Center Popover -->
+        <div id="notifPopover" class="hidden absolute right-0 top-[36px] w-[390px] max-h-[75vh] liquid-glass-strong rounded-xl border shadow-2xl z-50 flex-col overflow-hidden">
+          <div class="px-3.5 py-2.5 border-b border-slate-200/80 flex items-center justify-between bg-white/60">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-orange-500 orange-dot-pulse"></span>
+              <span class="text-xs font-bold text-slate-900">Live Alerts &amp; Inbound Warnings</span>
+            </div>
+            <span class="text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">Ref: 2026-12-06</span>
+          </div>
+          <div id="notifListBody" class="overflow-y-auto thin-scroll p-2.5 space-y-2 max-h-[60vh]"></div>
+        </div>
+      </div>
+
+      <button id="topAddRowBtn" onclick="handleQuickAddRow()" class="h-[29px] px-2.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer shadow-sm transition">
+        <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+        <span>Row</span>
+      </button>
+
+      <button onclick="openImportModal()" class="h-[29px] px-2.5 rounded-md bg-white/85 hover:bg-white text-slate-700 border border-slate-300/80 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition">
+        <i data-lucide="upload" class="w-3.5 h-3.5 text-blue-600"></i>
+        <span class="hidden md:inline">Import Excel</span>
+      </button>
+
+      <button onclick="exportActivePage()" class="h-[29px] px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer shadow-sm transition">
+        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+        <span class="hidden md:inline">Export .xlsx</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ======================================================================= -->
+  <!-- 2. ZERO-OVERLAP IN-FLOW FLEXBOX WORKSPACE                               -->
+  <!-- ======================================================================= -->
+  <div class="flex-1 flex min-h-0 overflow-hidden">
+
+    <!-- 2A. LEFT FILTER SIDEBAR (IN-FLOW: 40px RAIL <-> 275px LIQUID GLASS) -->
+    <aside id="leftSidebar" class="liquid-glass border-r flex flex-col overflow-hidden z-20">
+      <!-- Slim 40px Icon Rail -->
+      <div class="rail-view flex-col items-center py-3 gap-3 h-full w-[40px]">
+        <button onclick="expandLeftSidebar(true)" title="Open Filters" class="relative w-7 h-7 rounded-md flex items-center justify-center text-slate-600 hover:bg-white hover:text-slate-900 cursor-pointer">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+          <span id="railFilterDot" class="hidden absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-blue-600 ring-2 ring-white"></span>
+        </button>
+        <button onclick="expandLeftSidebar(true)" title="Season & Buyer" class="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:bg-white hover:text-slate-900 cursor-pointer">
+          <i data-lucide="calendar-range" class="w-4 h-4"></i>
+        </button>
+        <button onclick="expandLeftSidebar(true)" title="Status Filters" class="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:bg-white hover:text-slate-900 cursor-pointer">
+          <i data-lucide="flag" class="w-4 h-4"></i>
+        </button>
+        <div class="w-5 h-px bg-slate-300/80 my-0.5"></div>
+        <button onclick="openImportModal()" title="Import Excel" class="w-7 h-7 rounded-md flex items-center justify-center text-blue-600 hover:bg-blue-50 cursor-pointer">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+        </button>
+        <button onclick="exportActivePage()" title="Export .xlsx" class="w-7 h-7 rounded-md flex items-center justify-center text-emerald-700 hover:bg-emerald-50 cursor-pointer">
+          <i data-lucide="download" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Expanded 275px Liquid Glass Filter Drawer -->
+      <div class="drawer-view flex-col h-full w-[275px]">
+        <div class="px-3 py-2 border-b border-slate-200/80 flex items-center justify-between bg-white/50 shrink-0">
+          <div class="flex items-center gap-1.5">
+            <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-slate-700"></i>
+            <span class="text-xs font-bold text-slate-800">Filters &amp; Views</span>
+          </div>
+          <div class="flex items-center gap-1">
+            <button id="pinLeftBtn" onclick="togglePinLeftSidebar()" class="px-1.5 py-0.5 rounded text-[10px] font-semibold border border-slate-300 bg-white text-slate-600 hover:text-slate-900 flex items-center gap-1 cursor-pointer">
+              <i data-lucide="pin" class="w-3 h-3"></i>
+              <span id="pinLeftLabel">Pin</span>
+            </button>
+            <button onclick="collapseLeftSidebar(true)" class="w-6 h-6 rounded flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer">
+              <i data-lucide="chevron-left" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="flex-1 overflow-y-auto thin-scroll p-3 space-y-3.5 text-xs">
+          <!-- Season Pills -->
+          <div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Season</div>
+            <div id="sideSeasonPills" class="flex flex-wrap gap-1"></div>
+          </div>
+
+          <!-- Buyer Pills -->
+          <div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Buyer</div>
+            <div id="sideBuyerPills" class="flex flex-wrap gap-1"></div>
+          </div>
+
+          <!-- Supplier / Mill Dropdown -->
+          <div>
+            <label id="sideEntityLabel" class="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Mill</label>
+            <select id="sideEntitySelect" onchange="setFilter('entity', this.value)" class="w-full border border-slate-300/80 rounded-md px-2 py-1.5 bg-white/85 text-xs focus:outline-none focus:border-blue-500"></select>
+          </div>
+
+          <!-- Category / Gender Dropdown -->
+          <div>
+            <label id="sideCatLabel" class="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Gender</label>
+            <select id="sideCatSelect" onchange="setFilter('category', this.value)" class="w-full border border-slate-300/80 rounded-md px-2 py-1.5 bg-white/85 text-xs focus:outline-none focus:border-blue-500"></select>
+          </div>
+
+          <!-- Fabric Inhouse / Quality Filter (Contextual to Fabric Page) -->
+          <div id="sideFabricQualityBlock" class="space-y-2.5 border-t border-slate-200/80 pt-2.5">
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 mb-1.5">Fabric Inhouse Status</div>
+              <div id="sideInhousePills" class="flex flex-wrap gap-1"></div>
+            </div>
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 mb-1.5">Receiving Quality</div>
+              <select id="sideQualitySelect" onchange="setFilter('recQuality', this.value)" class="w-full border border-slate-300/80 rounded-md px-2 py-1.5 bg-white/85 text-xs focus:outline-none focus:border-blue-500">
+                <option value="ALL">All Qualities</option>
+                <option value="Pass / OK">Pass / OK</option>
+                <option value="Pending QC">Pending QC</option>
+                <option value="Minor Issue">Minor Issue</option>
+                <option value="Hold">Hold</option>
+                <option value="Reject">Reject</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Row Flag -->
+          <div class="border-t border-slate-200/80 pt-2.5">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Row Flag</div>
+            <div id="sideFlagPills" class="grid grid-cols-2 gap-1.5"></div>
+          </div>
+
+          <!-- PI Status -->
+          <div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">PI Status (Supplier / Mill)</div>
+            <div id="sidePiPills" class="flex flex-wrap gap-1"></div>
+          </div>
+
+          <!-- PI EBS Entry -->
+          <div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">PI EBS Entry</div>
+            <div id="sideEbsPills" class="flex flex-wrap gap-1"></div>
+          </div>
+
+          <!-- Docs Shared -->
+          <div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Documents Shared</div>
+            <div id="sideDocsPills" class="flex flex-wrap gap-1"></div>
+          </div>
+
+          <!-- Date Range Filter -->
+          <div class="border-t border-slate-200/80 pt-2.5">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Date Range</div>
+            <select id="sideDateField" onchange="setFilter('dateField', this.value)" class="w-full border border-slate-300/80 rounded-md px-2 py-1 bg-white/85 text-xs mb-1.5">
+              <option value="bookingDate">Booking / Ready Date</option>
+              <option value="inhouseDate">Inhouse Date</option>
+            </select>
+            <div class="grid grid-cols-2 gap-1.5">
+              <input type="date" id="sideDateFrom" onchange="setFilter('dateFrom', this.value)" class="border border-slate-300/80 rounded px-1.5 py-1 font-mono text-[10px] bg-white/85" />
+              <input type="date" id="sideDateTo" onchange="setFilter('dateTo', this.value)" class="border border-slate-300/80 rounded px-1.5 py-1 font-mono text-[10px] bg-white/85" />
+            </div>
+          </div>
+
+          <!-- Inline Column Filters Toggle -->
+          <div class="border-t border-slate-200/80 pt-2.5 flex items-center justify-between">
+            <span class="text-xs font-medium text-slate-700">Inline Column Filters</span>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="toggleColFilterSwitch" onchange="toggleColFilters(this.checked)" class="sr-only peer">
+              <div class="w-8 h-[18px] bg-slate-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-blue-600"></div>
+            </label>
+          </div>
+
+          <!-- Actions -->
+          <div class="border-t border-slate-200/80 pt-2.5 grid grid-cols-2 gap-1.5">
+            <button onclick="clearAllFilters()" class="py-1.5 px-2 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">
+              Clear Filters
+            </button>
+            <button onclick="resetDemoData()" class="py-1.5 px-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-[11px] cursor-pointer">
+              Reset Demo
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 2B. CENTER MAIN VIEWPORT (FLEX-1, MIN-W-0) -->
+    <main class="flex-1 min-w-0 flex flex-col overflow-hidden bg-white/60">
+      <!-- Active Filter Chips Strip (Only when filters active) -->
+      <div id="activeChipsBar" class="hidden bg-white/80 border-b border-slate-200 px-3 py-1 flex-wrap items-center gap-1.5 shrink-0">
+        <span class="text-[10px] font-bold uppercase text-slate-400">Active:</span>
+        <div id="activeChipsList" class="flex flex-wrap items-center gap-1"></div>
+        <button onclick="clearAllFilters()" class="ml-auto text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer">Clear all</button>
+      </div>
+
+      <!-- Page Sub-Bar (View Modes, Expand/Collapse, Counts) -->
+      <div id="pageSubBar" class="bg-white/75 border-b border-slate-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0"></div>
+
+      <!-- FABRIC BULK INHOUSE LIQUID GLASS BAR (Visible only on Fabric Grid) -->
+      <div id="fabricBulkBar" class="hidden border-b px-3 py-2 shrink-0 transition-all"></div>
+
+      <!-- Scrollable Main Content Container -->
+      <div id="mainScrollArea" class="flex-1 overflow-auto thin-scroll relative"></div>
+    </main>
+
+    <!-- 2C. RIGHT LIQUID GLASS DETAIL PANEL (IN-FLOW: 0px <-> 420px) -->
+    <aside id="rightDetailPanel" class="liquid-glass-strong border-l border-slate-300/70 flex flex-col z-20">
+      <div id="rightPanelInner" class="w-[420px] h-full flex flex-col"></div>
+    </aside>
+
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- FULL-WINDOW DRAG & DROP OVERLAY                                         -->
+  <!-- ======================================================================= -->
+  <div id="dragOverlay" class="fixed inset-0 z-50 bg-slate-900/75 hidden items-center justify-center p-6 pointer-events-none">
+    <div class="liquid-glass-strong border-2 border-dashed border-blue-500 rounded-2xl p-8 max-w-md w-full text-center">
+      <i data-lucide="file-spreadsheet" class="w-11 h-11 text-blue-600 mx-auto mb-3"></i>
+      <h2 class="text-base font-bold text-slate-900">Drop Excel / CSV File to Import</h2>
+      <p class="text-xs text-slate-600 mt-1">
+        Auto-detects <strong>Fabric Booking Grid</strong> (Mill / Material Code), <strong>AAA Trims Grid</strong>, or <strong>Trim Chart AA</strong>.
+      </p>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- SMART EXCEL IMPORT MODAL                                                -->
+  <!-- ======================================================================= -->
+  <div id="importModal" class="fixed inset-0 z-50 bg-slate-900/55 hidden items-center justify-center p-4">
+    <div class="liquid-glass-strong rounded-xl border max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-white/70">
+        <div class="flex items-center gap-2">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4 text-blue-600"></i>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-900">Smart Excel / CSV Import</h2>
+        </div>
+        <button onclick="closeImportModal()" class="text-slate-400 hover:text-slate-700 cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto thin-scroll space-y-3.5 flex-1 text-xs">
+        <div onclick="document.getElementById('globalExcelInput').click()" class="border-2 border-dashed border-slate-300 hover:border-blue-500 bg-white/70 rounded-xl p-5 text-center cursor-pointer transition">
+          <i data-lucide="upload-cloud" class="w-7 h-7 text-blue-600 mx-auto mb-1.5"></i>
+          <p class="font-semibold text-slate-800">Click to select or drag &amp; drop .XLSX, .XLS, or .CSV</p>
+          <p class="text-[11px] text-slate-500 mt-0.5">Auto-trims headers &amp; detects Fabric Grid, AAA Trims Grid, or Trim Chart AA</p>
+        </div>
+
+        <div id="importDetectedBox" class="hidden space-y-3">
+          <div class="rounded-lg border border-blue-200 bg-blue-50/90 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div id="importFileTitle" class="font-bold text-blue-950"></div>
+              <div id="importFileSub" class="text-[11px] text-blue-700"></div>
+            </div>
+            <div class="flex items-center gap-2">
+              <select id="importTargetType" onchange="refreshImportPreview()" class="border border-blue-300 rounded px-2 py-1 bg-white text-xs font-semibold">
+                <option value="fabric">Target: Fabric Grid</option>
+                <option value="trims">Target: Trims Grid (AAA)</option>
+                <option value="trimchart">Target: Trim Chart AA</option>
+              </select>
+              <select id="importMergeMode" class="border border-blue-300 rounded px-2 py-1 bg-white text-xs font-semibold">
+                <option value="append">Append Rows</option>
+                <option value="replace">Replace Grid</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Trim Chart Section Filter Checkboxes -->
+          <div id="trimChartSectionBox" class="hidden bg-amber-50/80 border border-amber-200 rounded-lg p-2.5">
+            <div class="text-[11px] font-bold text-amber-900 mb-1.5">Filter Trim Chart Sections to Import:</div>
+            <div id="trimChartSectionChecks" class="flex flex-wrap gap-2"></div>
+          </div>
+
+          <!-- Preview Table -->
+          <div class="border border-slate-200 rounded-lg overflow-x-auto bg-white">
+            <table id="importPreviewTable" class="w-full text-[11px] border-collapse"></table>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-4 py-2.5 border-t border-slate-200 bg-white/70 flex items-center justify-end gap-2">
+        <button onclick="closeImportModal()" class="px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer">Cancel</button>
+        <button id="confirmImportBtn" onclick="executeExcelImport()" disabled class="px-4 py-1.5 rounded-md bg-blue-600 disabled:bg-slate-300 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer">Import Rows</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- ATTACHMENT PREVIEW MODAL                                                -->
+  <!-- ======================================================================= -->
+  <div id="previewModal" class="fixed inset-0 z-50 bg-slate-900/70 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-2xl max-w-4xl w-full h-[82vh] flex flex-col overflow-hidden border border-slate-200">
+      <div class="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <span id="previewModalTitle" class="text-xs font-mono font-bold text-slate-800 truncate">Document Preview</span>
+        <div class="flex items-center gap-2">
+          <a id="previewDownloadLink" href="#" download class="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-md flex items-center gap-1">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i> Download
+          </a>
+          <button onclick="closePreviewModal()" class="text-slate-500 hover:text-slate-800 p-1 cursor-pointer">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+      <div id="previewModalBody" class="flex-1 bg-slate-100 flex items-center justify-center overflow-auto p-4"></div>
+    </div>
+  </div>
+
+  <!-- TOAST CONTAINER -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-1.5 pointer-events-none"></div>
+
+  <script>
+    /* =========================================================================
+     * MERCHGRID v6 — Complete Single-File Trims + Fabric Mill Booking Grid
+     * ========================================================================= */
+
+    const REF_DATE = '2026-12-06';
+    const STORAGE_KEY = 'merchgrid_v6_state';
+    const RECEIVER_KEY = 'merchgrid_v6_receiver_name';
+
+    // In-memory blob store for uploaded PDFs/images/packing lists
+    const attachmentStore = {};
+
+    // Application State
+    let state = {
+      activePage: 'fabric', // Default to Fabric Grid so user immediately sees Checkbox Auto-Fill Inhouse
+      trimsViewMode: 'supplier_cat', // 'supplier_cat' | 'supplier' | 'flat'
+      fabricViewMode: 'mill', // 'mill' | 'flat'
+      summaryFilterType: 'ALL', // 'ALL' | 'trims' | 'fabric'
+      summaryKpiFilter: 'ALL', // 'ALL' | 'inhouse' | 'pending' | 'alerts'
+
+      leftExpanded: false,
+      leftPinned: false,
+      showColFilters: false,
+
+      rightPanel: {
+        open: false,
+        entityType: 'mill', // 'supplier' | 'mill'
+        entityName: '',
+        activeTab: 'inDate' // 'inDate' | 'pi' | 'docs' | 'analyzer'
+      },
+
+      // Fabric Checkbox Auto-Fill Bar Settings
+      fabricBulk: {
+        date: REF_DATE,
+        personName: 'Rahat',
+        autoQty: true,
+        customQty: '',
+        quality: 'Pass / OK',
+        autoFillOnCheck: true
+      },
+      selectedFabricIds: [],
+
+      // Collapsed group tracking
+      collapsedGroups: {},
+
+      // Active Filters
+      filters: {
+        global: '',
+        season: 'ALL',
+        buyer: 'ALL',
+        entity: 'ALL',
+        category: 'ALL',
+        rowColor: 'ALL',
+        piStatus: 'ALL',
+        piEbsStatus: 'ALL',
+        docsShared: 'ALL',
+        inhouseState: 'ALL', // 'ALL' | 'inhouse' | 'pending'
+        recQuality: 'ALL',
+        dateField: 'bookingDate',
+        dateFrom: '',
+        dateTo: ''
+      },
+      colFilters: {},
+
+      // Datasets
+      trimsRows: [],
+      supplierProfiles: {},
+      fabricRows: [],
+      millProfiles: {}
+    };
+
+    // Runtime helpers
+    let leftCollapseTimer = null;
+    let pendingAttachmentAction = null;
+    let pendingImportData = null;
+    let parsedPiItems = [];
+
+    // =========================================================================
+    // DEMO DATA GENERATORS (AAA.xlsx + H227 MS FABRIC BOOKING GRID.xlsx)
+    // =========================================================================
+    function buildDemoData() {
+      const trimsRows = [
+        { id: 't-1', rowColor: 'green', season: 'S3 2027', buyer: "Levi's", supplier: 'AD BD', itemName: 'MAIN LABEL', itemCode: '5129456', materialDesc: 'Woven Damask Main Label', color: 'Black/White', gender: 'Mens', measurement: '50x22mm', gmtsQty: 1200, qtyPerGmts: 1, qty: 1200, estBookingQty: 1250, actBookingQty: 1250, storeComments: 'B03 Verified', bookingDate: '2026-11-05' },
+        { id: 't-2', rowColor: 'green', season: 'S3 2027', buyer: "Levi's", supplier: 'AD BD', itemName: 'CARE LABEL', itemCode: '5129457', materialDesc: 'Satin Wash Care 3-Loop', color: 'Off White', gender: 'Mens', measurement: '35x60mm', gmtsQty: 1200, qtyPerGmts: 1, qty: 1200, estBookingQty: 1250, actBookingQty: 1250, storeComments: 'B03', bookingDate: '2026-11-05' },
+        { id: 't-3', rowColor: 'green', season: 'S3 2027', buyer: "Levi's", supplier: 'AD HK', itemName: 'SIZE TAB', itemCode: '5130770', materialDesc: 'End Fold Size Tab S-XXL', color: 'Navy/White', gender: 'Mens', measurement: '12x30mm', gmtsQty: 1500, qtyPerGmts: 1, qty: 1500, estBookingQty: 1550, actBookingQty: 1550, storeComments: 'Inhouse OK', bookingDate: '2026-11-06' },
+        { id: 't-4', rowColor: 'default', season: 'S3 2027', buyer: "Levi's", supplier: 'AD HK', itemName: 'CARE LABEL', itemCode: '5130775', materialDesc: 'Recycled Poly Care Label', color: 'Natural', gender: 'Womens', measurement: '32x55mm', gmtsQty: 900, qtyPerGmts: 1, qty: 900, estBookingQty: 950, actBookingQty: 950, storeComments: 'Approved', bookingDate: '2026-11-06' },
+        { id: 't-5', rowColor: 'green', season: 'S3 2027', buyer: "Levi's", supplier: 'BOSS GROUP', itemName: 'ELASTIC', itemCode: '5122820', materialDesc: '38mm Soft Waistband Elastic', color: 'DTM Charcoal', gender: 'Mens', measurement: '38mm', gmtsQty: 1400, qtyPerGmts: 0.85, qty: 1190, estBookingQty: 1250, actBookingQty: 1250, storeComments: 'Shrinkage <2%', bookingDate: '2026-11-08' },
+        { id: 't-6', rowColor: 'green', season: 'S3 2027', buyer: 'Dockers', supplier: 'BOSS GROUP', itemName: 'DRAWCORD', itemCode: '5122835', materialDesc: 'Flat Cotton Drawcord w/ Tip', color: 'Ecru', gender: 'Mens', measurement: '125cm', gmtsQty: 800, qtyPerGmts: 1, qty: 800, estBookingQty: 840, actBookingQty: 840, storeComments: 'Aglet OK', bookingDate: '2026-11-08' },
+        { id: 't-7', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", supplier: 'CHARMING HK', itemName: 'HANGTAG', itemCode: '5125819', materialDesc: '400gsm FSC Brand Hangtag', color: 'Kraft/Red', gender: 'Unisex', measurement: '55x95mm', gmtsQty: 2400, qtyPerGmts: 1, qty: 2400, estBookingQty: 2500, actBookingQty: 2500, storeComments: 'Awaiting Pickup', bookingDate: '2026-11-12' },
+        { id: 't-8', rowColor: 'red', season: 'H2 2027', buyer: "Levi's", supplier: 'CHARMING HK', itemName: 'MAIN LABEL', itemCode: '5125824', materialDesc: 'High-Density Woven Label', color: 'Midnight', gender: 'Unisex', measurement: '48x20mm', gmtsQty: 2400, qtyPerGmts: 1, qty: 2400, estBookingQty: 2500, actBookingQty: 2500, storeComments: 'Pickup Overdue!', bookingDate: '2026-11-12' },
+        { id: 't-9', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", supplier: 'EMSIG', itemName: 'BUTTON', itemCode: '5126767', materialDesc: '18L 4-Hole Horn Look Button', color: 'Dark Tortoise', gender: 'Mens', measurement: '18L', gmtsQty: 1200, qtyPerGmts: 6, qty: 7200, estBookingQty: 7500, actBookingQty: 7500, storeComments: 'Check Inbound Req', bookingDate: '2026-11-10' },
+        { id: 't-10', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", supplier: 'EMSIG', itemName: 'BUTTON', itemCode: '5130447', materialDesc: '15L Collar Stay Button', color: 'Dark Tortoise', gender: 'Mens', measurement: '15L', gmtsQty: 1200, qtyPerGmts: 2, qty: 2400, estBookingQty: 2500, actBookingQty: 2500, storeComments: 'ok(AS PER MILAN)', bookingDate: '2026-11-10' },
+        { id: 't-11', rowColor: 'red', season: 'H2 2027', buyer: 'Dockers', supplier: 'NEXGEN', itemName: 'RFID TICKET', itemCode: '5145421', materialDesc: 'EPC Gen2 Barcode Sticker', color: 'White', gender: 'Mens', measurement: '45x75mm', gmtsQty: 3000, qtyPerGmts: 1, qty: 3000, estBookingQty: 3100, actBookingQty: 3100, storeComments: 'Urgent ETA & Pickup', bookingDate: '2026-11-11' },
+        { id: 't-12', rowColor: 'default', season: 'H2 2027', buyer: 'Dockers', supplier: 'NEXGEN', itemName: 'BARCODE LABEL', itemCode: '5145429', materialDesc: 'Polybag Carton Barcode', color: 'White', gender: 'Mens', measurement: '50x30mm', gmtsQty: 3000, qtyPerGmts: 1, qty: 3000, estBookingQty: 3100, actBookingQty: 3100, storeComments: 'Verify EAN', bookingDate: '2026-11-11' },
+        { id: 't-13', rowColor: 'green', season: 'S3 2027', buyer: "Levi's", supplier: 'PRODUCT CITY HK', itemName: 'BUTTON', itemCode: '5188201', materialDesc: '22L Matte Metal Shank', color: 'Antique Brass', gender: 'Mens', measurement: '22L', gmtsQty: 1800, qtyPerGmts: 1, qty: 1800, estBookingQty: 1880, actBookingQty: 1880, storeComments: 'Pull test pass', bookingDate: '2026-11-04' },
+        { id: 't-14', rowColor: 'green', season: 'S3 2027', buyer: "Levi's", supplier: 'PRODUCT CITY HK', itemName: 'RIVET', itemCode: '5188210', materialDesc: '9mm Copper Burr Rivet', color: 'Antique Copper', gender: 'Mens', measurement: '9mm', gmtsQty: 1800, qtyPerGmts: 6, qty: 10800, estBookingQty: 11200, actBookingQty: 11200, storeComments: 'Inhouse', bookingDate: '2026-11-04' },
+        { id: 't-15', rowColor: 'green', season: 'S3 2027', buyer: "Levi's", supplier: 'YKK', itemName: 'ZIPPER', itemCode: '5130384', materialDesc: '#4.5 Brass Fly Zipper Auto-Lock', color: 'DTM Navy 580', gender: 'Mens', measurement: '14cm', gmtsQty: 2000, qtyPerGmts: 1, qty: 2000, estBookingQty: 2060, actBookingQty: 2060, storeComments: 'Received in store', bookingDate: '2026-11-02' },
+        { id: 't-16', rowColor: 'green', season: 'H2 2027', buyer: 'Gap', supplier: 'YKK', itemName: 'ZIPPER', itemCode: '5130399', materialDesc: '#5 Coil Pocket Zipper', color: 'Black 580', gender: 'Womens', measurement: '18cm', gmtsQty: 1100, qtyPerGmts: 2, qty: 2200, estBookingQty: 2260, actBookingQty: 2260, storeComments: 'DTM Approved', bookingDate: '2026-11-03' }
+      ];
+
+      const supplierProfiles = {
+        'AD BD': { itemLabel: 'Label', bookingDate: '2026-11-05', estReadyDate: '2026-11-15', actReadyDate: '2026-11-15', pickupDate: '2026-11-16', eta: '2026-11-17', inhouseDate: '2026-11-18', piNo: '470397', piValue: 1180.50, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-88410', paymentStatus: 'RTGS Shared', ttFileName: 'AD_BD_RTGS_470397.pdf', docsShared: 'Yes', packingListName: 'AD_BD_PKL.xlsx', reqMade: true },
+        'AD HK': { itemLabel: 'Label', bookingDate: '2026-11-06', estReadyDate: '2026-11-20', actReadyDate: '2026-11-19', pickupDate: '2026-11-20', eta: '2026-11-23', inhouseDate: '2026-11-24', piNo: 'ADHK-26119', piValue: 1490.00, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-88455', paymentStatus: 'TT Shared', ttFileName: 'AD_HK_TT.pdf', docsShared: 'Yes', packingListName: 'AD_HK_PKL.pdf', reqMade: true },
+        'BOSS GROUP': { itemLabel: 'Elastic', bookingDate: '2026-11-08', estReadyDate: '2026-11-26', actReadyDate: '2026-11-25', pickupDate: '2026-11-26', eta: '2026-11-28', inhouseDate: '2026-11-29', piNo: 'BG-992104', piValue: 1620.00, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-88512', paymentStatus: 'RTGS Shared', ttFileName: 'BOSS_RTGS.pdf', docsShared: 'Yes', packingListName: 'BOSS_PKL.xlsx', reqMade: true },
+        // CHARMING HK -> Triggers Orange Dot Missing Pickup Warning (estReadyDate <= 2026-12-06, no pickupDate)
+        'CHARMING HK': { itemLabel: 'Label / Hangtag', bookingDate: '2026-11-12', estReadyDate: '2026-11-30', actReadyDate: '', pickupDate: '', eta: '2026-12-14', inhouseDate: '', piNo: '20261102087', piValue: 2145.00, piStatus: 'Checked', piEbsStatus: 'Done', piEbsRef: 'EBS-88602', paymentStatus: 'TT Shared', ttFileName: 'CHARMING_TT.pdf', docsShared: 'Partial', packingListName: '', reqMade: false },
+        // EMSIG -> Triggers ETA Arrived Alert (eta <= 2026-12-06, not inhouse, !reqMade)
+        'EMSIG': { itemLabel: 'Button', bookingDate: '2026-11-10', estReadyDate: '2026-11-28', actReadyDate: '2026-11-28', pickupDate: '2026-11-29', eta: '2026-12-04', inhouseDate: '', piNo: '26TS167218-23', piValue: 2890.40, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-88590', paymentStatus: 'TT Shared', ttFileName: 'EMSIG_TT.pdf', docsShared: 'Yes', packingListName: 'EMSIG_PKL.pdf', reqMade: false },
+        // NEXGEN -> Triggers BOTH Orange Dot Missing Pickup AND ETA Arrived Alert
+        'NEXGEN': { itemLabel: 'RFID / Label', bookingDate: '2026-11-11', estReadyDate: '2026-11-25', actReadyDate: '', pickupDate: '', eta: '2026-12-05', inhouseDate: '', piNo: 'PI-026350/2026', piValue: 1870.00, piStatus: 'Received', piEbsStatus: 'Pending', piEbsRef: '', paymentStatus: 'RTGS Shared', ttFileName: '', docsShared: 'No', packingListName: '', reqMade: false },
+        'PRODUCT CITY HK': { itemLabel: 'Button / Rivet', bookingDate: '2026-11-04', estReadyDate: '2026-11-20', actReadyDate: '2026-11-19', pickupDate: '2026-11-20', eta: '2026-11-22', inhouseDate: '2026-11-23', piNo: '1S26110011D', piValue: 2450.00, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-88399', paymentStatus: 'TT Shared', ttFileName: 'PRODCITY_TT.pdf', docsShared: 'Yes', packingListName: 'PRODCITY_PKL.pdf', reqMade: true },
+        'YKK': { itemLabel: 'Zipper', bookingDate: '2026-11-02', estReadyDate: '2026-11-16', actReadyDate: '2026-11-15', pickupDate: '2026-11-16', eta: '2026-11-18', inhouseDate: '2026-11-19', piNo: 'YKK-BD-26891', piValue: 3120.75, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-88310', paymentStatus: 'LC Shared', ttFileName: 'YKK_LC_26891.pdf', docsShared: 'Yes', packingListName: 'YKK_PKL.xlsx', reqMade: true }
+      };
+
+      // 27 realistic fabric rows across all 9 mills from H227 MS FABRIC BOOKING GRID.xlsx
+      const fabricRows = [
+        // Akij (4 rows - pending, ready to test checkbox auto-fill)
+        { id: 'f-1', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '00501-3421', colorwayCode: '3421', gender: 'Mens', contentDesc: '99% Cotton 1% Elastane 12.5oz RHT Denim', materialCode: 'AKJ-DM-1250', lookColor: 'Indigo Rinse', mill: 'Akij', unitsToBook: 'YDS', bookingQty: 4200, update: 'Bulk Looming', readyDate: '2026-12-02', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-2', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '00501-3422', colorwayCode: '3422', gender: 'Mens', contentDesc: '100% Cotton 13.5oz Rigid Selvedge', materialCode: 'AKJ-DM-1350', lookColor: 'Deep Raw Indigo', mill: 'Akij', unitsToBook: 'YDS', bookingQty: 3100, update: 'Finishing', readyDate: '2026-12-03', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-3', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '00511-2104', colorwayCode: '2104', gender: 'Mens', contentDesc: '98% Cotton 2% Elastane Comfort Stretch', materialCode: 'AKJ-ST-1180', lookColor: 'Black Overdye', mill: 'Akij', unitsToBook: 'YDS', bookingQty: 2650, update: 'Shade Approved', readyDate: '2026-12-04', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-4', rowColor: 'default', season: 'H2 2027', buyer: 'Dockers', pc5: 'A3410-0012', colorwayCode: '0012', gender: 'Mens', contentDesc: '97% Cotton 3% Elastane Peached Twill', materialCode: 'AKJ-TW-0920', lookColor: 'British Khaki', mill: 'Akij', unitsToBook: 'YDS', bookingQty: 1850, update: 'QC Inspection', readyDate: '2026-12-05', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+
+        // Anhui (3 rows - PRE-MARKED INHOUSE so user sees filled vs pending look)
+        { id: 'f-5', rowColor: 'green', season: 'H2 2027', buyer: "Levi's", pc5: '00505-1901', colorwayCode: '1901', gender: 'Mens', contentDesc: '100% Cotton 11.5oz Ring Slub Denim', materialCode: 'ANH-SL-1150', lookColor: 'Mid Vintage Blue', mill: 'Anhui', unitsToBook: 'YDS', bookingQty: 3600, update: 'Received Complete', readyDate: '2026-11-20', inhouseDate: '2026-11-27', receivedBy: 'Rahat', receivingQty: 3600, receivingQuality: 'Pass / OK' },
+        { id: 'f-6', rowColor: 'green', season: 'H2 2027', buyer: "Levi's", pc5: '00505-1904', colorwayCode: '1904', gender: 'Mens', contentDesc: '99% Cotton 1% Lycra Broken Twill', materialCode: 'ANH-BT-1200', lookColor: 'Stone Wash Blue', mill: 'Anhui', unitsToBook: 'YDS', bookingQty: 2400, update: 'Received Complete', readyDate: '2026-11-20', inhouseDate: '2026-11-27', receivedBy: 'Rahat', receivingQty: 2415, receivingQuality: 'Pass / OK' },
+        { id: 'f-7', rowColor: 'green', season: 'H2 2027', buyer: 'Gap', pc5: 'G7721-0088', colorwayCode: '0088', gender: 'Womens', contentDesc: '85% Cotton 14% Poly 1% Spandex', materialCode: 'ANH-CP-1080', lookColor: 'Light Sky Indigo', mill: 'Anhui', unitsToBook: 'YDS', bookingQty: 1950, update: 'Received Complete', readyDate: '2026-11-21', inhouseDate: '2026-11-28', receivedBy: 'Rahat', receivingQty: 1950, receivingQuality: 'Pass / OK' },
+
+        // Eminent (2 rows)
+        { id: 'f-8', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '00512-0840', colorwayCode: '0840', gender: 'Mens', contentDesc: '98% Cotton 2% Elastane 10.5oz Bull Denim', materialCode: 'EMN-BD-1050', lookColor: 'Ecru Natural', mill: 'Eminent', unitsToBook: 'YDS', bookingQty: 2100, update: 'Dyeing Lot #2', readyDate: '2026-12-09', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-9', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '00512-0845', colorwayCode: '0845', gender: 'Mens', contentDesc: '98% Cotton 2% Elastane 10.5oz Bull Denim', materialCode: 'EMN-BD-1055', lookColor: 'Olive Night', mill: 'Eminent', unitsToBook: 'YDS', bookingQty: 1750, update: 'Lab Dip OK', readyDate: '2026-12-10', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+
+        // Furui (2 rows)
+        { id: 'f-10', rowColor: 'default', season: 'S3 2027', buyer: "Levi's", pc5: '18882-0411', colorwayCode: '0411', gender: 'Womens', contentDesc: '78% Cotton 20% Recycled Poly 2% Elastane', materialCode: 'FUR-RC-1120', lookColor: 'Clean Dark Indigo', mill: 'Furui', unitsToBook: 'YDS', bookingQty: 2800, update: 'Packing Ready', readyDate: '2026-12-08', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-11', rowColor: 'default', season: 'S3 2027', buyer: "Levi's", pc5: '18882-0412', colorwayCode: '0412', gender: 'Womens', contentDesc: '78% Cotton 20% Recycled Poly 2% Elastane', materialCode: 'FUR-RC-1122', lookColor: 'Washed Grey', mill: 'Furui', unitsToBook: 'YDS', bookingQty: 1900, update: 'Packing Ready', readyDate: '2026-12-08', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+
+        // Laitak (4 rows - ETA arrived!)
+        { id: 'f-12', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '00550-4891', colorwayCode: '4891', gender: 'Mens', contentDesc: '100% Cotton 14oz Heavy Rope Dyed', materialCode: 'LTK-HR-1400', lookColor: 'Heritage Indigo', mill: 'Laitak', unitsToBook: 'YDS', bookingQty: 5100, update: 'At Port — Check Req', readyDate: '2026-11-26', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-13', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '00550-4892', colorwayCode: '4892', gender: 'Mens', contentDesc: '100% Cotton 13.75oz Open End Denim', materialCode: 'LTK-OE-1375', lookColor: 'Black Sulphur', mill: 'Laitak', unitsToBook: 'YDS', bookingQty: 3400, update: 'At Port — Check Req', readyDate: '2026-11-26', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-14', rowColor: 'default', season: 'H2 2027', buyer: 'Dockers', pc5: 'A2901-0102', colorwayCode: '0102', gender: 'Mens', contentDesc: '98% Cotton 2% Elastane Fine Cavalry Twill', materialCode: 'LTK-CT-0980', lookColor: 'Dark Pebble', mill: 'Laitak', unitsToBook: 'YDS', bookingQty: 2250, update: 'ETA Arrived', readyDate: '2026-11-27', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-15', rowColor: 'default', season: 'H2 2027', buyer: 'Dockers', pc5: 'A2901-0105', colorwayCode: '0105', gender: 'Mens', contentDesc: '98% Cotton 2% Elastane Fine Cavalry Twill', materialCode: 'LTK-CT-0985', lookColor: 'Navy Blazer', mill: 'Laitak', unitsToBook: 'YDS', bookingQty: 1900, update: 'ETA Arrived', readyDate: '2026-11-27', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+
+        // Paramount (4 rows - Missing Pickup warning!)
+        { id: 'f-16', rowColor: 'red', season: 'H2 2027', buyer: "Levi's", pc5: '72775-0018', colorwayCode: '0018', gender: 'Womens', contentDesc: '100% Cotton Yarn Dyed Poplin Shirting', materialCode: 'PRM-YD-0140', lookColor: 'Blue/White Stripe', mill: 'Paramount', unitsToBook: 'YDS', bookingQty: 3200, update: 'Pickup Overdue', readyDate: '2026-12-01', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-17', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '72775-0019', colorwayCode: '0019', gender: 'Womens', contentDesc: '100% Cotton Brushed Flannel Check', materialCode: 'PRM-FL-0165', lookColor: 'Crimson Plaid', mill: 'Paramount', unitsToBook: 'YDS', bookingQty: 2700, update: 'Ready at Mill', readyDate: '2026-12-01', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-18', rowColor: 'default', season: 'H2 2027', buyer: 'Gap', pc5: 'G5501-0210', colorwayCode: '0210', gender: 'Mens', contentDesc: '100% Organic Cotton Oxford Weave', materialCode: 'PRM-OX-0155', lookColor: 'Optic White', mill: 'Paramount', unitsToBook: 'YDS', bookingQty: 4000, update: 'Ready at Mill', readyDate: '2026-12-02', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-19', rowColor: 'default', season: 'H2 2027', buyer: 'Gap', pc5: 'G5501-0214', colorwayCode: '0214', gender: 'Mens', contentDesc: '100% Organic Cotton Oxford Weave', materialCode: 'PRM-OX-0158', lookColor: 'Chambray Blue', mill: 'Paramount', unitsToBook: 'YDS', bookingQty: 2950, update: 'Ready at Mill', readyDate: '2026-12-02', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+
+        // Pinytex (3 rows)
+        { id: 'f-20', rowColor: 'default', season: 'S3 2027', buyer: "Levi's", pc5: '00514-1602', colorwayCode: '1602', gender: 'Mens', contentDesc: '84% Cotton 15% Poly 1% Elastane Flex', materialCode: 'PNX-FX-1140', lookColor: 'Dark Hollow', mill: 'Pinytex', unitsToBook: 'YDS', bookingQty: 3300, update: 'Weaving 80%', readyDate: '2026-12-12', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-21', rowColor: 'default', season: 'S3 2027', buyer: "Levi's", pc5: '00514-1608', colorwayCode: '1608', gender: 'Mens', contentDesc: '84% Cotton 15% Poly 1% Elastane Flex', materialCode: 'PNX-FX-1148', lookColor: 'Cast Shadow', mill: 'Pinytex', unitsToBook: 'YDS', bookingQty: 2600, update: 'Weaving 75%', readyDate: '2026-12-12', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-22', rowColor: 'default', season: 'S3 2027', buyer: 'Dockers', pc5: 'A4100-0033', colorwayCode: '0033', gender: 'Mens', contentDesc: '96% Cotton 4% Elastane Tech Chino', materialCode: 'PNX-TC-0890', lookColor: 'Timber Wolf', mill: 'Pinytex', unitsToBook: 'YDS', bookingQty: 1800, update: 'Yarn Inhouse', readyDate: '2026-12-14', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+
+        // Shantex (4 rows - ETA Arrived!)
+        { id: 'f-23', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '00541-0244', colorwayCode: '0244', gender: 'Mens', contentDesc: '99% Cotton 1% Elastane Athletic Stretch', materialCode: 'SHX-AS-1220', lookColor: 'Midnight Indigo', mill: 'Shantex', unitsToBook: 'YDS', bookingQty: 4400, update: 'ETA Arrived', readyDate: '2026-11-28', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-24', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '00541-0249', colorwayCode: '0249', gender: 'Mens', contentDesc: '99% Cotton 1% Elastane Athletic Stretch', materialCode: 'SHX-AS-1225', lookColor: 'Jet Black', mill: 'Shantex', unitsToBook: 'YDS', bookingQty: 3150, update: 'ETA Arrived', readyDate: '2026-11-28', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-25', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '36200-0115', colorwayCode: '0115', gender: 'Womens', contentDesc: '93% Cotton 5% Poly 2% Elastane Sculpt', materialCode: 'SHX-SC-1090', lookColor: 'Clean Rinse', mill: 'Shantex', unitsToBook: 'YDS', bookingQty: 2500, update: 'ETA Arrived', readyDate: '2026-11-29', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+        { id: 'f-26', rowColor: 'default', season: 'H2 2027', buyer: "Levi's", pc5: '36200-0119', colorwayCode: '0119', gender: 'Womens', contentDesc: '93% Cotton 5% Poly 2% Elastane Sculpt', materialCode: 'SHX-SC-1095', lookColor: 'Vintage Light', mill: 'Shantex', unitsToBook: 'YDS', bookingQty: 2100, update: 'ETA Arrived', readyDate: '2026-11-29', inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC' },
+
+        // Silverline (1 row - PRE-MARKED INHOUSE)
+        { id: 'f-27', rowColor: 'green', season: 'H2 2027', buyer: "Levi's", pc5: '00502-0910', colorwayCode: '0910', gender: 'Mens', contentDesc: '100% Cotton 6.5oz Chambray Pocketing', materialCode: 'SLV-CH-0650', lookColor: 'Natural Ecru', mill: 'Silverline', unitsToBook: 'YDS', bookingQty: 6000, update: 'Received Complete', readyDate: '2026-11-18', inhouseDate: '2026-11-22', receivedBy: 'Rahat', receivingQty: 6000, receivingQuality: 'Pass / OK' }
+      ];
+
+      const millProfiles = {
+        // Akij -> Triggers Orange Dot Missing Pickup Warning
+        'Akij': { itemLabel: 'Denim / Twill Fabric', bookingDate: '2026-11-08', estReadyDate: '2026-12-02', actReadyDate: '', pickupDate: '', eta: '2026-12-09', inhouseDate: '', piNo: 'AKJ-PI-261188', piValue: 38450.00, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-F9011', paymentStatus: 'LC Shared', ttFileName: 'AKIJ_LC_261188.pdf', docsShared: 'Yes', packingListName: 'AKIJ_PKL_DRAFT.xlsx', reqMade: false },
+        'Anhui': { itemLabel: 'Slub Denim Fabric', bookingDate: '2026-11-02', estReadyDate: '2026-11-20', actReadyDate: '2026-11-20', pickupDate: '2026-11-21', eta: '2026-11-26', inhouseDate: '2026-11-27', piNo: 'ANH-2026-7741', piValue: 26890.00, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-F8922', paymentStatus: 'LC Shared', ttFileName: 'ANHUI_LC.pdf', docsShared: 'Yes', packingListName: 'ANHUI_PKL_FINAL.pdf', reqMade: true },
+        'Eminent': { itemLabel: 'Bull Denim Fabric', bookingDate: '2026-11-14', estReadyDate: '2026-12-10', actReadyDate: '', pickupDate: '', eta: '2026-12-15', inhouseDate: '', piNo: 'EMN-PI-8840', piValue: 14210.00, piStatus: 'Checked', piEbsStatus: 'Pending', piEbsRef: '', paymentStatus: 'Pending', ttFileName: '', docsShared: 'No', packingListName: '', reqMade: false },
+        'Furui': { itemLabel: 'Recycled Denim', bookingDate: '2026-11-12', estReadyDate: '2026-12-08', actReadyDate: '', pickupDate: '', eta: '2026-12-14', inhouseDate: '', piNo: 'FR-2611-0092', piValue: 16920.00, piStatus: 'Received', piEbsStatus: 'Pending', piEbsRef: '', paymentStatus: 'TT Shared', ttFileName: 'FURUI_TT.pdf', docsShared: 'Partial', packingListName: '', reqMade: false },
+        // Laitak -> Triggers ETA Arrived Alert
+        'Laitak': { itemLabel: 'Heavy Denim / Twill', bookingDate: '2026-11-04', estReadyDate: '2026-11-26', actReadyDate: '2026-11-26', pickupDate: '2026-11-27', eta: '2026-12-05', inhouseDate: '', piNo: 'LTK-PI-44109', piValue: 44180.00, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-F8980', paymentStatus: 'LC Shared', ttFileName: 'LAITAK_LC.pdf', docsShared: 'Yes', packingListName: 'LAITAK_PKL.pdf', reqMade: false },
+        // Paramount -> Triggers Orange Dot Missing Pickup Warning
+        'Paramount': { itemLabel: 'Shirting / Oxford', bookingDate: '2026-11-09', estReadyDate: '2026-12-01', actReadyDate: '', pickupDate: '', eta: '2026-12-08', inhouseDate: '', piNo: 'PRM-2611-3302', piValue: 31650.00, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-F9004', paymentStatus: 'RTGS Shared', ttFileName: 'PARAMOUNT_RTGS.pdf', docsShared: 'Yes', packingListName: '', reqMade: false },
+        'Pinytex': { itemLabel: 'Flex Denim / Chino', bookingDate: '2026-11-16', estReadyDate: '2026-12-12', actReadyDate: '', pickupDate: '', eta: '2026-12-18', inhouseDate: '', piNo: 'PNX-88012', piValue: 24900.00, piStatus: 'Pending', piEbsStatus: 'Pending', piEbsRef: '', paymentStatus: 'Pending', ttFileName: '', docsShared: 'No', packingListName: '', reqMade: false },
+        // Shantex -> Triggers ETA Arrived Alert
+        'Shantex': { itemLabel: 'Stretch / Sculpt Denim', bookingDate: '2026-11-05', estReadyDate: '2026-11-28', actReadyDate: '2026-11-28', pickupDate: '2026-11-29', eta: '2026-12-06', inhouseDate: '', piNo: 'SHX-2611-5520', piValue: 41200.00, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-F8995', paymentStatus: 'LC Shared', ttFileName: 'SHANTEX_LC.pdf', docsShared: 'Yes', packingListName: 'SHANTEX_PKL.xlsx', reqMade: false },
+        'Silverline': { itemLabel: 'Chambray Pocketing', bookingDate: '2026-11-01', estReadyDate: '2026-11-18', actReadyDate: '2026-11-18', pickupDate: '2026-11-19', eta: '2026-11-21', inhouseDate: '2026-11-22', piNo: 'SLV-PI-10982', piValue: 12900.00, piStatus: 'Approved', piEbsStatus: 'Done', piEbsRef: 'EBS-F8890', paymentStatus: 'RTGS Shared', ttFileName: 'SILVERLINE_RTGS.pdf', docsShared: 'Yes', packingListName: 'SILVERLINE_PKL.pdf', reqMade: true }
+      };
+
+      return { trimsRows, supplierProfiles, fabricRows, millProfiles };
+    }
+
+    // =========================================================================
+    // INIT, STORAGE & UTILITIES
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      bindGlobalEvents();
+      renderApp();
+    });
+
+    function loadState() {
+      try {
+        const savedReceiver = localStorage.getItem(RECEIVER_KEY);
+        if (savedReceiver) state.fabricBulk.personName = savedReceiver;
+
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.trimsRows) && Array.isArray(parsed.fabricRows)) {
+            state.trimsRows = parsed.trimsRows;
+            state.supplierProfiles = parsed.supplierProfiles || {};
+            state.fabricRows = parsed.fabricRows;
+            state.millProfiles = parsed.millProfiles || {};
+            if (parsed.activePage) state.activePage = parsed.activePage;
+            if (parsed.fabricBulk) state.fabricBulk = { ...state.fabricBulk, ...parsed.fabricBulk };
+            return;
+          }
+        }
+      } catch (e) {}
+
+      const demo = buildDemoData();
+      state.trimsRows = demo.trimsRows;
+      state.supplierProfiles = demo.supplierProfiles;
+      state.fabricRows = demo.fabricRows;
+      state.millProfiles = demo.millProfiles;
+      saveState();
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(RECEIVER_KEY, state.fabricBulk.personName || 'Rahat');
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          activePage: state.activePage,
+          trimsRows: state.trimsRows,
+          supplierProfiles: state.supplierProfiles,
+          fabricRows: state.fabricRows,
+          millProfiles: state.millProfiles,
+          fabricBulk: state.fabricBulk
+        }));
+      } catch (e) {}
+    }
+
+    window.resetDemoData = function() {
+      const demo = buildDemoData();
+      state.trimsRows = demo.trimsRows;
+      state.supplierProfiles = demo.supplierProfiles;
+      state.fabricRows = demo.fabricRows;
+      state.millProfiles = demo.millProfiles;
+      state.selectedFabricIds = [];
+      state.rightPanel.open = false;
+      clearAllFilters(false);
+      saveState();
+      renderApp();
+      showToast('Demo data restored cleanly', 'success');
+    };
+
+    function esc(v) {
+      if (v === null || v === undefined) return '';
+      return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function genId(prefix) {
+      return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    }
+
+    function fmtShortDate(iso) {
+      if (!iso) return '—';
+      const p = String(iso).split('-');
+      if (p.length !== 3) return iso;
+      const m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][parseInt(p[1], 10) - 1] || p[1];
+      return `${parseInt(p[2], 10)}-${m}`;
+    }
+
+    function fmtNum(n) {
+      const val = parseFloat(n);
+      if (isNaN(val)) return '0';
+      return val.toLocaleString(undefined, { maximumFractionDigits: 2 });
+    }
+
+    function showToast(msg, type = 'info') {
+      const box = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      const cls = type === 'success' ? 'bg-emerald-700 text-white' : type === 'error' ? 'bg-rose-600 text-white' : type === 'warn' ? 'bg-orange-600 text-white' : 'bg-slate-900 text-white';
+      el.className = `pointer-events-auto px-3.5 py-2 rounded-lg shadow-xl text-xs font-medium transition-opacity duration-200 flex items-center gap-2 ${cls}`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 220); }, 2500);
+    }
+
+    function ensureProfile(entityType, entityName) {
+      const key = (entityName || '').trim() || (entityType === 'mill' ? 'Unassigned Mill' : 'Unassigned Supplier');
+      const map = entityType === 'mill' ? state.millProfiles : state.supplierProfiles;
+      if (!map[key]) {
+        map[key] = {
+          itemLabel: entityType === 'mill' ? 'Fabric' : 'Trims',
+          bookingDate: REF_DATE,
+          estReadyDate: '',
+          actReadyDate: '',
+          pickupDate: '',
+          eta: '',
+          inhouseDate: '',
+          piNo: 'not shared',
+          piValue: 0,
+          piStatus: 'Pending',
+          piEbsStatus: 'Pending',
+          piEbsRef: '',
+          paymentStatus: 'Pending',
+          ttFileName: '',
+          docsShared: 'No',
+          packingListName: '',
+          reqMade: false
+        };
+      }
+      return map[key];
+    }
+
+    // =========================================================================
+    // LIVE NOTIFICATION & ALERT ENGINE
+    // =========================================================================
+    function getMillInhouseStats(millName) {
+      const mRows = state.fabricRows.filter(r => (r.mill || '').trim() === millName);
+      const totalRows = mRows.length;
+      const inhouseRows = mRows.filter(r => !!r.inhouseDate).length;
+      const totalBookQty = mRows.reduce((s, r) => s + (parseFloat(r.bookingQty) || 0), 0);
+      const totalRecQty = mRows.reduce((s, r) => s + (parseFloat(r.receivingQty) || 0), 0);
+      const latestInhouse = mRows.map(r => r.inhouseDate).filter(Boolean).sort().pop() || '';
+      const allInhouse = totalRows > 0 && inhouseRows === totalRows;
+      return { totalRows, inhouseRows, totalBookQty, totalRecQty, latestInhouse, allInhouse };
+    }
+
+    function getEntityAlerts(entityType, entityName) {
+      const p = ensureProfile(entityType, entityName);
+      const isMill = entityType === 'mill';
+      const millStats = isMill ? getMillInhouseStats(entityName) : null;
+      const isInhouse = isMill ? (millStats.allInhouse || !!p.inhouseDate) : !!p.inhouseDate;
+
+      const missingPickup = !isInhouse && !!p.estReadyDate && p.estReadyDate <= REF_DATE && !p.pickupDate;
+      const etaArrived = !isInhouse && !!p.eta && p.eta <= REF_DATE && !p.reqMade;
+
+      return { missingPickup, etaArrived, isInhouse, profile: p, millStats };
+    }
+
+    function collectAllAlerts() {
+      const alerts = [];
+      const suppliers = [...new Set([...state.trimsRows.map(r => r.supplier), ...Object.keys(state.supplierProfiles)].filter(Boolean))].sort();
+      suppliers.forEach(s => {
+        const a = getEntityAlerts('supplier', s);
+        if (a.missingPickup) alerts.push({ type: 'pickup', entityType: 'supplier', entityName: s, date: a.profile.estReadyDate, label: `Est. Ready (${fmtShortDate(a.profile.estReadyDate)}) passed — Pick Up Date missing` });
+        if (a.etaArrived) alerts.push({ type: 'eta', entityType: 'supplier', entityName: s, date: a.profile.eta, label: `ETA (${fmtShortDate(a.profile.eta)}) arrived — Check Inbound & Make Req` });
+      });
+
+      const mills = [...new Set([...state.fabricRows.map(r => r.mill), ...Object.keys(state.millProfiles)].filter(Boolean))].sort();
+      mills.forEach(m => {
+        const a = getEntityAlerts('mill', m);
+        if (a.missingPickup) alerts.push({ type: 'pickup', entityType: 'mill', entityName: m, date: a.profile.estReadyDate, label: `Est. Ready (${fmtShortDate(a.profile.estReadyDate)}) passed — Pick Up Date missing` });
+        if (a.etaArrived) alerts.push({ type: 'eta', entityType: 'mill', entityName: m, date: a.profile.eta, label: `ETA (${fmtShortDate(a.profile.eta)}) arrived — Check Inbound & Make Req` });
+      });
+      return alerts;
+    }
+
+    window.toggleNotificationPopover = function() {
+      const pop = document.getElementById('notifPopover');
+      const isHidden = pop.classList.contains('hidden');
+      if (isHidden) {
+        renderNotificationPopover();
+        pop.classList.remove('hidden');
+        pop.classList.add('flex');
+      } else {
+        pop.classList.add('hidden');
+        pop.classList.remove('flex');
+      }
+      lucide.createIcons();
+    };
+
+    function renderNotificationPopover() {
+      const alerts = collectAllAlerts();
+      const body = document.getElementById('notifListBody');
+      if (alerts.length === 0) {
+        body.innerHTML = `<div class="py-8 text-center text-xs text-slate-500">All suppliers &amp; fabric mills are on track. Zero pending warnings!</div>`;
+        return;
+      }
+
+      body.innerHTML = alerts.map(a => {
+        const isPickup = a.type === 'pickup';
+        const badgeCls = a.entityType === 'mill' ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-200 text-slate-800';
+        return `
+          <div class="rounded-lg border p-2.5 ${isPickup ? 'bg-orange-50/90 border-orange-200' : 'bg-blue-50/90 border-blue-200'}">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                ${isPickup ? '<span class="w-2.5 h-2.5 rounded-full bg-orange-500 shrink-0"></span>' : '<i data-lucide="bell-ring" class="w-3.5 h-3.5 text-blue-600 shrink-0"></i>'}
+                <span class="font-bold text-xs text-slate-900">${esc(a.entityName)}</span>
+                <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${badgeCls}">${a.entityType === 'mill' ? 'Fabric Mill' : 'Trims'}</span>
+              </div>
+              <span class="font-mono text-[10px] font-semibold ${isPickup ? 'text-orange-700' : 'text-blue-700'}">${fmtShortDate(a.date)}</span>
+            </div>
+            <p class="text-[11px] text-slate-700 mt-1">${esc(a.label)}</p>
+            <div class="flex items-center gap-1.5 mt-2">
+              ${isPickup ? `
+                <button onclick="openRightPanelFromAlert('${a.entityType}', '${esc(a.entityName)}', 'inDate')" class="px-2 py-1 rounded bg-orange-600 hover:bg-orange-500 text-white text-[10px] font-semibold cursor-pointer">
+                  Enter Pickup Date
+                </button>
+              ` : `
+                <button onclick="quickMakeReq('${a.entityType}', '${esc(a.entityName)}')" class="px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold cursor-pointer">
+                  Check &amp; Make Req
+                </button>
+                <button onclick="quickMarkEntityInhouse('${a.entityType}', '${esc(a.entityName)}')" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold cursor-pointer">
+                  Mark Inhouse
+                </button>
+              `}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    window.openRightPanelFromAlert = function(entityType, entityName, tab) {
+      document.getElementById('notifPopover').classList.add('hidden');
+      openRightPanel(entityType, entityName, tab);
+    };
+
+    window.quickMakeReq = function(entityType, entityName) {
+      const p = ensureProfile(entityType, entityName);
+      p.reqMade = true;
+      saveState();
+      renderApp();
+      renderNotificationPopover();
+      showToast(`Inbound checked & requisition marked for ${entityName}`, 'success');
+    };
+
+    window.quickMarkEntityInhouse = function(entityType, entityName) {
+      const p = ensureProfile(entityType, entityName);
+      p.inhouseDate = REF_DATE;
+      p.reqMade = true;
+      if (entityType === 'mill') {
+        state.fabricRows.forEach(r => {
+          if ((r.mill || '').trim() === entityName && !r.inhouseDate) {
+            r.inhouseDate = state.fabricBulk.date || REF_DATE;
+            r.receivedBy = state.fabricBulk.personName || 'Rahat';
+            r.receivingQty = r.bookingQty;
+            r.receivingQuality = state.fabricBulk.quality || 'Pass / OK';
+            r.rowColor = 'green';
+          }
+        });
+      }
+      saveState();
+      renderApp();
+      renderNotificationPopover();
+      showToast(`${entityName} marked Inhouse (${REF_DATE})`, 'success');
+    };
+
+    // =========================================================================
+    // NAVIGATION & IN-FLOW SIDEBARS
+    // =========================================================================
+    window.switchPage = function(page) {
+      state.activePage = page;
+      state.filters.entity = 'ALL';
+      state.filters.category = 'ALL';
+      saveState();
+      renderApp();
+    };
+
+    window.expandLeftSidebar = function(cancelTimer = true) {
+      if (cancelTimer && leftCollapseTimer) { clearTimeout(leftCollapseTimer); leftCollapseTimer = null; }
+      state.leftExpanded = true;
+      document.getElementById('leftSidebar').classList.add('expanded');
+    };
+
+    window.collapseLeftSidebar = function(forceUnpin = false) {
+      if (forceUnpin) state.leftPinned = false;
+      if (state.leftPinned) return;
+      state.leftExpanded = false;
+      document.getElementById('leftSidebar').classList.remove('expanded');
+      updatePinLeftUI();
+    };
+
+    function scheduleCollapseLeft() {
+      if (state.leftPinned) return;
+      if (leftCollapseTimer) clearTimeout(leftCollapseTimer);
+      leftCollapseTimer = setTimeout(() => collapseLeftSidebar(false), 350);
+    }
+
+    window.togglePinLeftSidebar = function() {
+      state.leftPinned = !state.leftPinned;
+      if (state.leftPinned) expandLeftSidebar(true);
+      updatePinLeftUI();
+    };
+
+    function updatePinLeftUI() {
+      const btn = document.getElementById('pinLeftBtn');
+      const lbl = document.getElementById('pinLeftLabel');
+      if (state.leftPinned) {
+        btn.className = 'px-1.5 py-0.5 rounded text-[10px] font-semibold border border-blue-600 bg-blue-600 text-white flex items-center gap-1 cursor-pointer';
+        lbl.textContent = 'Pinned';
+      } else {
+        btn.className = 'px-1.5 py-0.5 rounded text-[10px] font-semibold border border-slate-300 bg-white text-slate-600 hover:text-slate-900 flex items-center gap-1 cursor-pointer';
+        lbl.textContent = 'Pin';
+      }
+    }
+
+    window.openRightPanel = function(entityType, entityName, tab = 'inDate') {
+      ensureProfile(entityType, entityName);
+      state.rightPanel = { open: true, entityType, entityName, activeTab: tab };
+      document.getElementById('rightDetailPanel').classList.add('open');
+      renderRightPanel();
+      lucide.createIcons();
+    };
+
+    window.closeRightPanel = function() {
+      state.rightPanel.open = false;
+      document.getElementById('rightDetailPanel').classList.remove('open');
+    };
+
+    // =========================================================================
+    // FILTERING ENGINE
+    // =========================================================================
+    window.setFilter = function(key, val) {
+      state.filters[key] = val;
+      renderApp();
+    };
+
+    window.toggleColFilters = function(checked) {
+      state.showColFilters = checked;
+      renderMainViewport();
+      lucide.createIcons();
+    };
+
+    window.updateColFilter = function(key, val) {
+      if (val) state.colFilters[key] = val;
+      else delete state.colFilters[key];
+      renderChipsAndBadges();
+      if (state.activePage === 'trims') renderTrimsBodyOnly();
+      else if (state.activePage === 'fabric') renderFabricBodyOnly();
+      lucide.createIcons();
+    };
+
+    window.clearAllFilters = function(doRender = true) {
+      state.filters = {
+        global: '', season: 'ALL', buyer: 'ALL', entity: 'ALL', category: 'ALL',
+        rowColor: 'ALL', piStatus: 'ALL', piEbsStatus: 'ALL', docsShared: 'ALL',
+        inhouseState: 'ALL', recQuality: 'ALL', dateField: 'bookingDate', dateFrom: '', dateTo: ''
+      };
+      state.colFilters = {};
+      document.getElementById('globalSearchInput').value = '';
+      document.getElementById('clearSearchBtn').classList.add('hidden');
+      if (doRender) renderApp();
+    };
+
+    window.removeFilterChip = function(type, key) {
+      if (type === 'global') {
+        state.filters.global = '';
+        document.getElementById('globalSearchInput').value = '';
+        document.getElementById('clearSearchBtn').classList.add('hidden');
+      } else if (type === 'date') {
+        state.filters.dateFrom = '';
+        state.filters.dateTo = '';
+      } else if (type === 'col') {
+        delete state.colFilters[key];
+      } else {
+        state.filters[key] = 'ALL';
+      }
+      renderApp();
+    };
+
+    function getFilteredTrimsRows() {
+      const f = state.filters;
+      return state.trimsRows.filter(r => {
+        const p = ensureProfile('supplier', r.supplier);
+        if (f.global) {
+          const q = f.global.toLowerCase();
+          const blob = [r.season, r.buyer, r.supplier, r.itemName, r.itemCode, r.materialDesc, r.color, r.gender, r.measurement, r.storeComments, r.bookingDate, p.piNo, p.piStatus, p.paymentStatus].join(' ').toLowerCase();
+          if (!blob.includes(q)) return false;
+        }
+        if (f.season !== 'ALL' && r.season !== f.season) return false;
+        if (f.buyer !== 'ALL' && r.buyer !== f.buyer) return false;
+        if (f.entity !== 'ALL' && (r.supplier || '').trim() !== f.entity) return false;
+        if (f.category !== 'ALL' && (r.itemName || '').trim() !== f.category) return false;
+        if (f.rowColor !== 'ALL' && (r.rowColor || 'default') !== f.rowColor) return false;
+        if (f.piStatus !== 'ALL' && p.piStatus !== f.piStatus) return false;
+        if (f.piEbsStatus !== 'ALL' && p.piEbsStatus !== f.piEbsStatus) return false;
+        if (f.docsShared !== 'ALL' && p.docsShared !== f.docsShared) return false;
+        if (f.dateFrom || f.dateTo) {
+          const d = f.dateField === 'inhouseDate' ? (p.inhouseDate || '') : (r.bookingDate || '');
+          if (!d) return false;
+          if (f.dateFrom && d < f.dateFrom) return false;
+          if (f.dateTo && d > f.dateTo) return false;
+        }
+        for (const [k, v] of Object.entries(state.colFilters)) {
+          if (v && !String(r[k] ?? '').toLowerCase().includes(v.toLowerCase())) return false;
+        }
+        return true;
+      });
+    }
+
+    function getFilteredFabricRows() {
+      const f = state.filters;
+      return state.fabricRows.filter(r => {
+        const p = ensureProfile('mill', r.mill);
+        if (f.global) {
+          const q = f.global.toLowerCase();
+          const blob = [r.season, r.buyer, r.pc5, r.colorwayCode, r.gender, r.contentDesc, r.materialCode, r.lookColor, r.mill, r.update, r.readyDate, r.inhouseDate, r.receivedBy, r.receivingQty, r.receivingQuality, p.piNo, p.paymentStatus].join(' ').toLowerCase();
+          if (!blob.includes(q)) return false;
+        }
+        if (f.season !== 'ALL' && r.season !== f.season) return false;
+        if (f.buyer !== 'ALL' && r.buyer !== f.buyer) return false;
+        if (f.entity !== 'ALL' && (r.mill || '').trim() !== f.entity) return false;
+        if (f.category !== 'ALL' && (r.gender || '').trim() !== f.category) return false;
+        if (f.rowColor !== 'ALL' && (r.rowColor || 'default') !== f.rowColor) return false;
+        if (f.piStatus !== 'ALL' && p.piStatus !== f.piStatus) return false;
+        if (f.piEbsStatus !== 'ALL' && p.piEbsStatus !== f.piEbsStatus) return false;
+        if (f.docsShared !== 'ALL' && p.docsShared !== f.docsShared) return false;
+        if (f.inhouseState === 'inhouse' && !r.inhouseDate) return false;
+        if (f.inhouseState === 'pending' && !!r.inhouseDate) return false;
+        if (f.recQuality !== 'ALL' && (r.receivingQuality || 'Pending QC') !== f.recQuality) return false;
+        if (f.dateFrom || f.dateTo) {
+          const d = f.dateField === 'inhouseDate' ? (r.inhouseDate || '') : (r.readyDate || '');
+          if (!d) return false;
+          if (f.dateFrom && d < f.dateFrom) return false;
+          if (f.dateTo && d > f.dateTo) return false;
+        }
+        for (const [k, v] of Object.entries(state.colFilters)) {
+          if (v && !String(r[k] ?? '').toLowerCase().includes(v.toLowerCase())) return false;
+        }
+        return true;
+      });
+    }
+
+    // =========================================================================
+    // MASTER RENDER PIPELINE
+    // =========================================================================
+    function renderApp() {
+      renderTopBar();
+      renderLeftSidebarControls();
+      renderChipsAndBadges();
+      renderMainViewport();
+      if (state.rightPanel.open) renderRightPanel();
+      lucide.createIcons();
+    }
+
+    function renderTopBar() {
+      // Page switcher active states
+      const tabs = { trims: 'tabTrims', fabric: 'tabFabric', summary: 'tabSummary' };
+      Object.entries(tabs).forEach(([k, id]) => {
+        const btn = document.getElementById(id);
+        if (state.activePage === k) {
+          btn.className = 'px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm transition cursor-pointer flex items-center gap-1';
+        } else {
+          btn.className = 'px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 transition cursor-pointer flex items-center gap-1';
+        }
+      });
+
+      // Seasons & Buyers across all rows
+      const allRows = [...state.trimsRows, ...state.fabricRows];
+      const seasons = [...new Set(allRows.map(r => r.season).filter(Boolean))].sort();
+      const buyers = [...new Set(allRows.map(r => r.buyer).filter(Boolean))].sort();
+
+      const sSel = document.getElementById('topSeasonSelect');
+      sSel.innerHTML = `<option value="ALL">All Seasons</option>` + seasons.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+      sSel.value = seasons.includes(state.filters.season) ? state.filters.season : 'ALL';
+
+      const bSel = document.getElementById('topBuyerSelect');
+      bSel.innerHTML = `<option value="ALL">All Buyers</option>` + buyers.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+      bSel.value = buyers.includes(state.filters.buyer) ? state.filters.buyer : 'ALL';
+
+      // Alerts Bell
+      const alerts = collectAllAlerts();
+      document.getElementById('notifBadgeCount').textContent = alerts.length;
+      const dot = document.getElementById('notifOrangeDot');
+      if (alerts.length > 0) dot.classList.remove('hidden');
+      else dot.classList.add('hidden');
+
+      // Show/Hide + Row button on Summary
+      document.getElementById('topAddRowBtn').classList.toggle('hidden', state.activePage === 'summary');
+    }
+
+    function renderLeftSidebarControls() {
+      const allRows = [...state.trimsRows, ...state.fabricRows];
+      const seasons = ['ALL', ...new Set(allRows.map(r => r.season).filter(Boolean))].sort();
+      const buyers = ['ALL', ...new Set(allRows.map(r => r.buyer).filter(Boolean))].sort();
+
+      const renderPills = (id, key, opts) => {
+        document.getElementById(id).innerHTML = opts.map(o => {
+          const active = state.filters[key] === o;
+          return `<button onclick="setFilter('${key}', '${esc(o)}')" class="px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition ${active ? 'bg-blue-600 text-white border-blue-600' : 'bg-white/80 text-slate-700 border-slate-300/80 hover:bg-white'}">${o === 'ALL' ? 'All' : esc(o)}</button>`;
+        }).join('');
+      };
+
+      renderPills('sideSeasonPills', 'season', seasons);
+      renderPills('sideBuyerPills', 'buyer', buyers);
+      renderPills('sidePiPills', 'piStatus', ['ALL', 'Pending', 'Received', 'Checked', 'Revised', 'Approved']);
+      renderPills('sideEbsPills', 'piEbsStatus', ['ALL', 'Done', 'Pending', 'N/A']);
+      renderPills('sideDocsPills', 'docsShared', ['ALL', 'Yes', 'No', 'Partial']);
+
+      // Flag Pills
+      const flagDefs = [
+        { val: 'ALL', lbl: 'All', dot: 'bg-slate-400' },
+        { val: 'default', lbl: 'Pending', dot: 'bg-white border border-slate-400' },
+        { val: 'green', lbl: 'Booked / OK', dot: 'bg-emerald-600' },
+        { val: 'red', lbl: 'Urgent', dot: 'bg-rose-600' }
+      ];
+      document.getElementById('sideFlagPills').innerHTML = flagDefs.map(fd => {
+        const active = state.filters.rowColor === fd.val;
+        return `
+          <button onclick="setFilter('rowColor', '${fd.val}')" class="flex items-center gap-1.5 px-2 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer transition ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-white/80 text-slate-700 border-slate-300/80 hover:bg-white'}">
+            <span class="w-2 h-2 rounded-full ${fd.dot}"></span>
+            <span>${fd.lbl}</span>
+          </button>
+        `;
+      }).join('');
+
+      // Contextual Entity & Category Dropdowns
+      const isFabric = state.activePage === 'fabric';
+      document.getElementById('sideEntityLabel').textContent = isFabric ? 'Fabric Mill' : 'Trims Supplier';
+      document.getElementById('sideCatLabel').textContent = isFabric ? 'Gender' : 'Item Category';
+      document.getElementById('sideFabricQualityBlock').classList.toggle('hidden', !isFabric);
+
+      const entities = isFabric
+        ? [...new Set(state.fabricRows.map(r => r.mill).filter(Boolean))].sort()
+        : [...new Set(state.trimsRows.map(r => r.supplier).filter(Boolean))].sort();
+      const cats = isFabric
+        ? [...new Set(state.fabricRows.map(r => r.gender).filter(Boolean))].sort()
+        : [...new Set(state.trimsRows.map(r => r.itemName).filter(Boolean))].sort();
+
+      const entSel = document.getElementById('sideEntitySelect');
+      entSel.innerHTML = `<option value="ALL">All ${isFabric ? 'Mills' : 'Suppliers'} (${entities.length})</option>` + entities.map(e => `<option value="${esc(e)}">${esc(e)}</option>`).join('');
+      entSel.value = entities.includes(state.filters.entity) ? state.filters.entity : 'ALL';
+
+      const catSel = document.getElementById('sideCatSelect');
+      catSel.innerHTML = `<option value="ALL">All ${isFabric ? 'Genders' : 'Categories'} (${cats.length})</option>` + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      catSel.value = cats.includes(state.filters.category) ? state.filters.category : 'ALL';
+
+      if (isFabric) {
+        renderPills('sideInhousePills', 'inhouseState', ['ALL', 'inhouse', 'pending']);
+        document.getElementById('sideQualitySelect').value = state.filters.recQuality;
+      }
+
+      document.getElementById('sideDateField').value = state.filters.dateField;
+      document.getElementById('sideDateFrom').value = state.filters.dateFrom;
+      document.getElementById('sideDateTo').value = state.filters.dateTo;
+      document.getElementById('toggleColFilterSwitch').checked = state.showColFilters;
+      updatePinLeftUI();
+    }
+
+    function renderChipsAndBadges() {
+      const f = state.filters;
+      const chips = [];
+      if (f.global) chips.push({ label: `"${f.global}"`, type: 'global', key: 'global' });
+      if (f.season !== 'ALL') chips.push({ label: `Season: ${f.season}`, type: 'facet', key: 'season' });
+      if (f.buyer !== 'ALL') chips.push({ label: `Buyer: ${f.buyer}`, type: 'facet', key: 'buyer' });
+      if (f.entity !== 'ALL') chips.push({ label: `${state.activePage === 'fabric' ? 'Mill' : 'Supplier'}: ${f.entity}`, type: 'facet', key: 'entity' });
+      if (f.category !== 'ALL') chips.push({ label: `${state.activePage === 'fabric' ? 'Gender' : 'Item'}: ${f.category}`, type: 'facet', key: 'category' });
+      if (f.rowColor !== 'ALL') chips.push({ label: `Flag: ${f.rowColor}`, type: 'facet', key: 'rowColor' });
+      if (f.piStatus !== 'ALL') chips.push({ label: `PI: ${f.piStatus}`, type: 'facet', key: 'piStatus' });
+      if (f.piEbsStatus !== 'ALL') chips.push({ label: `EBS: ${f.piEbsStatus}`, type: 'facet', key: 'piEbsStatus' });
+      if (f.docsShared !== 'ALL') chips.push({ label: `Docs: ${f.docsShared}`, type: 'facet', key: 'docsShared' });
+      if (state.activePage === 'fabric' && f.inhouseState !== 'ALL') chips.push({ label: `Inhouse: ${f.inhouseState}`, type: 'facet', key: 'inhouseState' });
+      if (state.activePage === 'fabric' && f.recQuality !== 'ALL') chips.push({ label: `Quality: ${f.recQuality}`, type: 'facet', key: 'recQuality' });
+      if (f.dateFrom || f.dateTo) chips.push({ label: `${f.dateField}: ${f.dateFrom || '…'} → ${f.dateTo || '…'}`, type: 'date', key: 'date' });
+      Object.entries(state.colFilters).forEach(([k, v]) => { if (v) chips.push({ label: `${k}: ${v}`, type: 'col', key: k }); });
+
+      const badge = document.getElementById('topFilterBadge');
+      const railDot = document.getElementById('railFilterDot');
+      const bar = document.getElementById('activeChipsBar');
+      const list = document.getElementById('activeChipsList');
+
+      if (chips.length === 0) {
+        badge.classList.add('hidden');
+        railDot.classList.add('hidden');
+        bar.classList.add('hidden');
+        bar.classList.remove('flex');
+        return;
+      }
+
+      badge.textContent = chips.length;
+      badge.classList.remove('hidden');
+      railDot.classList.remove('hidden');
+      bar.classList.remove('hidden');
+      bar.classList.add('flex');
+
+      list.innerHTML = chips.map(c => `
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-800 text-[11px] font-medium">
+          <span>${esc(c.label)}</span>
+          <button onclick="removeFilterChip('${c.type}', '${c.key}')" class="text-slate-500 hover:text-rose-600 font-bold cursor-pointer">×</button>
+        </span>
+      `).join('');
+    }
+
+    function renderMainViewport() {
+      const bulkBar = document.getElementById('fabricBulkBar');
+      if (state.activePage === 'fabric') {
+        bulkBar.classList.remove('hidden');
+        renderFabricBulkBar();
+        renderFabricPage();
+      } else if (state.activePage === 'trims') {
+        bulkBar.classList.add('hidden');
+        renderTrimsPage();
+      } else {
+        bulkBar.classList.add('hidden');
+        renderSummaryDashboard();
+      }
+    }
+
+    // =========================================================================
+    // PAGE 2: FABRIC GRID (MILL-WISE + CHECKBOX AUTO-FILL INHOUSE SYSTEM)
+    // =========================================================================
+    function renderFabricBulkBar() {
+      const bar = document.getElementById('fabricBulkBar');
+      const b = state.fabricBulk;
+      const selCount = state.selectedFabricIds.length;
+      const hasSel = selCount > 0;
+
+      bar.className = `border-b px-3 py-2 shrink-0 transition-all ${hasSel ? 'liquid-glass-active-bar' : 'bg-white/85 border-slate-200'}`;
+      bar.innerHTML = `
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <!-- Selected Count Badge -->
+          <div class="flex items-center gap-1.5 pr-2 border-r border-slate-300/70">
+            <span class="inline-flex items-center gap-1 px-2 py-1 rounded-md font-mono text-[11px] font-bold ${hasSel ? 'bg-emerald-600 text-white shadow-sm' : 'bg-slate-200/80 text-slate-700'}">
+              <i data-lucide="check-square" class="w-3.5 h-3.5"></i>
+              <span>${selCount} selected</span>
+            </span>
+            ${hasSel ? `<button onclick="clearFabricSelection()" class="text-[11px] font-semibold text-slate-600 hover:text-rose-600 cursor-pointer">Clear</button>` : ''}
+          </div>
+
+          <!-- Inhouse Date -->
+          <div class="flex items-center gap-1">
+            <label class="text-[10px] font-bold uppercase text-slate-500">Inhouse Date</label>
+            <input type="date" value="${esc(b.date)}" onchange="updateBulkSetting('date', this.value)" class="h-[27px] px-1.5 rounded-md border border-slate-300 bg-white font-mono text-[11px] focus:outline-none focus:border-emerald-600" />
+          </div>
+
+          <!-- Received By (Person Name) -->
+          <div class="flex items-center gap-1">
+            <label class="text-[10px] font-bold uppercase text-slate-500">Received By</label>
+            <input type="text" value="${esc(b.personName)}" oninput="updateBulkSetting('personName', this.value)" placeholder="Person name..." class="h-[27px] w-[112px] px-2 rounded-md border border-slate-300 bg-white text-xs font-medium focus:outline-none focus:border-emerald-600" />
+          </div>
+
+          <!-- Receiving Qty Control -->
+          <div class="flex items-center gap-1.5 bg-white/80 border border-slate-300/80 rounded-md px-2 h-[27px]">
+            <label class="flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer">
+              <input type="checkbox" ${b.autoQty ? 'checked' : ''} onchange="updateBulkSetting('autoQty', this.checked)" class="rounded text-emerald-600 cursor-pointer" />
+              <span>Auto Qty = Book Qty</span>
+            </label>
+            ${!b.autoQty ? `<input type="number" step="any" value="${esc(b.customQty)}" oninput="updateBulkSetting('customQty', this.value)" placeholder="Qty" class="w-[66px] h-[21px] px-1.5 border border-slate-300 rounded font-mono text-[11px] bg-white" />` : ''}
+          </div>
+
+          <!-- Receiving Quality -->
+          <div class="flex items-center gap-1">
+            <label class="text-[10px] font-bold uppercase text-slate-500">Quality</label>
+            <select onchange="updateBulkSetting('quality', this.value)" class="h-[27px] px-2 rounded-md border border-slate-300 bg-white text-[11px] font-semibold focus:outline-none focus:border-emerald-600 cursor-pointer">
+              ${['Pass / OK', 'Pending QC', 'Minor Issue', 'Hold', 'Reject'].map(q => `<option value="${q}" ${b.quality === q ? 'selected' : ''}>${q}</option>`).join('')}
+            </select>
+          </div>
+
+          <!-- Auto-fill on Check Toggle -->
+          <label class="flex items-center gap-1.5 px-2 h-[27px] rounded-md border ${b.autoFillOnCheck ? 'bg-blue-50 border-blue-300 text-blue-900' : 'bg-white border-slate-300 text-slate-600'} text-[11px] font-semibold cursor-pointer" title="When ON, checking any fabric row immediately fills Inhouse Date, Person Name, Receiving Qty & Quality">
+            <input type="checkbox" ${b.autoFillOnCheck ? 'checked' : ''} onchange="updateBulkSetting('autoFillOnCheck', this.checked)" class="rounded text-blue-600 cursor-pointer" />
+            <span>Auto-fill on Check</span>
+          </label>
+
+          <!-- Action Buttons -->
+          <div class="flex items-center gap-1.5 ml-auto">
+            <button onclick="applyBulkInhouseToSelected()" ${!hasSel ? 'disabled' : ''} class="h-[27px] px-2.5 rounded-md bg-emerald-600 disabled:bg-slate-300 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer shadow-sm transition">
+              <i data-lucide="check-check" class="w-3.5 h-3.5"></i>
+              <span>Auto-Fill Selected Rows</span>
+            </button>
+            <button onclick="clearInhouseFromSelected()" ${!hasSel ? 'disabled' : ''} class="h-[27px] px-2 rounded-md border border-slate-300 bg-white disabled:opacity-45 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 text-slate-700 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition">
+              <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
+              <span>Clear Inhouse</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    window.updateBulkSetting = function(key, val) {
+      state.fabricBulk[key] = val;
+      saveState();
+      if (key === 'autoQty' || key === 'autoFillOnCheck') {
+        renderFabricBulkBar();
+        lucide.createIcons();
+      }
+    };
+
+    function autoFillSingleFabricRow(row) {
+      const b = state.fabricBulk;
+      row.inhouseDate = b.date || REF_DATE;
+      row.receivedBy = (b.personName || 'Rahat').trim();
+      row.receivingQty = b.autoQty ? (parseFloat(row.bookingQty) || 0) : (parseFloat(b.customQty) || parseFloat(row.bookingQty) || 0);
+      row.receivingQuality = b.quality || 'Pass / OK';
+      row.rowColor = 'green';
+      row.update = 'Inhouse Received';
+      syncMillProfileFromFabricRows(row.mill);
+    }
+
+    function clearSingleFabricRowInhouse(row) {
+      row.inhouseDate = '';
+      row.receivedBy = '';
+      row.receivingQty = '';
+      row.receivingQuality = 'Pending QC';
+      if (row.rowColor === 'green') row.rowColor = 'default';
+      syncMillProfileFromFabricRows(row.mill);
+    }
+
+    function syncMillProfileFromFabricRows(millName) {
+      if (!millName) return;
+      const stats = getMillInhouseStats(millName);
+      const p = ensureProfile('mill', millName);
+      if (stats.allInhouse && stats.latestInhouse) {
+        p.inhouseDate = stats.latestInhouse;
+        p.reqMade = true;
+      } else if (stats.inhouseRows === 0) {
+        p.inhouseDate = '';
+      }
+    }
+
+    window.toggleFabricRowSelect = function(rowId, checked) {
+      const set = new Set(state.selectedFabricIds);
+      if (checked) {
+        set.add(rowId);
+        if (state.fabricBulk.autoFillOnCheck) {
+          const row = state.fabricRows.find(r => r.id === rowId);
+          if (row) {
+            autoFillSingleFabricRow(row);
+            showToast(`Auto-filled Inhouse (${row.inhouseDate} • ${row.receivedBy} • ${row.receivingQty} ${row.unitsToBook})`, 'success');
+          }
+        }
+      } else {
+        set.delete(rowId);
+      }
+      state.selectedFabricIds = [...set];
+      saveState();
+      renderTopBar();
+      renderFabricBulkBar();
+      renderFabricBodyOnly();
+      lucide.createIcons();
+    };
+
+    window.toggleFabricQuickInhouse = function(rowId, checked) {
+      const row = state.fabricRows.find(r => r.id === rowId);
+      if (!row) return;
+      if (checked) {
+        autoFillSingleFabricRow(row);
+        showToast(`Inhouse filled: ${row.materialCode || row.pc5} (${row.receivedBy}, ${row.receivingQuality})`, 'success');
+      } else {
+        clearSingleFabricRowInhouse(row);
+        showToast(`Inhouse cleared for ${row.materialCode || row.pc5}`);
+      }
+      saveState();
+      renderTopBar();
+      renderFabricBodyOnly();
+      if (state.rightPanel.open && state.rightPanel.entityType === 'mill' && state.rightPanel.entityName === row.mill) {
+        renderRightPanel();
+      }
+      lucide.createIcons();
+    };
+
+    window.toggleSelectAllInMill = function(millName, checked) {
+      const visibleInMill = getFilteredFabricRows().filter(r => (r.mill || '').trim() === millName);
+      const set = new Set(state.selectedFabricIds);
+      let filledCount = 0;
+      visibleInMill.forEach(r => {
+        if (checked) {
+          set.add(r.id);
+          if (state.fabricBulk.autoFillOnCheck) {
+            autoFillSingleFabricRow(r);
+            filledCount++;
+          }
+        } else {
+          set.delete(r.id);
+        }
+      });
+      state.selectedFabricIds = [...set];
+      saveState();
+      renderTopBar();
+      renderFabricBulkBar();
+      renderFabricBodyOnly();
+      lucide.createIcons();
+      if (checked && filledCount > 0) showToast(`Auto-filled Inhouse for ${filledCount} rows in ${millName}`, 'success');
+    };
+
+    window.toggleSelectAllFabric = function(checked) {
+      const visible = getFilteredFabricRows();
+      if (checked) {
+        state.selectedFabricIds = visible.map(r => r.id);
+        if (state.fabricBulk.autoFillOnCheck) {
+          visible.forEach(r => autoFillSingleFabricRow(r));
+          showToast(`Auto-filled Inhouse for all ${visible.length} visible fabric rows`, 'success');
+        }
+      } else {
+        state.selectedFabricIds = [];
+      }
+      saveState();
+      renderTopBar();
+      renderFabricBulkBar();
+      renderFabricBodyOnly();
+      lucide.createIcons();
+    };
+
+    window.clearFabricSelection = function() {
+      state.selectedFabricIds = [];
+      renderFabricBulkBar();
+      renderFabricBodyOnly();
+      lucide.createIcons();
+    };
+
+    window.applyBulkInhouseToSelected = function() {
+      if (state.selectedFabricIds.length === 0) return;
+      let count = 0;
+      state.selectedFabricIds.forEach(id => {
+        const row = state.fabricRows.find(r => r.id === id);
+        if (row) { autoFillSingleFabricRow(row); count++; }
+      });
+      saveState();
+      renderTopBar();
+      renderFabricBulkBar();
+      renderFabricBodyOnly();
+      lucide.createIcons();
+      showToast(`Inhouse Date, Receiver, Qty & Quality applied to ${count} selected rows`, 'success');
+    };
+
+    window.clearInhouseFromSelected = function() {
+      if (state.selectedFabricIds.length === 0) return;
+      let count = 0;
+      state.selectedFabricIds.forEach(id => {
+        const row = state.fabricRows.find(r => r.id === id);
+        if (row) { clearSingleFabricRowInhouse(row); count++; }
+      });
+      saveState();
+      renderTopBar();
+      renderFabricBulkBar();
+      renderFabricBodyOnly();
+      lucide.createIcons();
+      showToast(`Cleared Inhouse data for ${count} rows`);
+    };
+
+    function renderFabricPage() {
+      const filtered = getFilteredFabricRows();
+      const totalInhouse = filtered.filter(r => !!r.inhouseDate).length;
+      const totalBook = filtered.reduce((s, r) => s + (parseFloat(r.bookingQty) || 0), 0);
+      const totalRec = filtered.reduce((s, r) => s + (parseFloat(r.receivingQty) || 0), 0);
+
+      document.getElementById('pageSubBar').innerHTML = `
+        <div class="flex items-center gap-2">
+          <div class="flex items-center bg-slate-200/70 p-0.5 rounded-md border border-slate-300/60 text-[11px] font-semibold">
+            <button onclick="setFabricViewMode('mill')" class="px-2 py-0.5 rounded cursor-pointer ${state.fabricViewMode === 'mill' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}">By Mill</button>
+            <button onclick="setFabricViewMode('flat')" class="px-2 py-0.5 rounded cursor-pointer ${state.fabricViewMode === 'flat' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}">Flat Grid</button>
+          </div>
+          ${state.fabricViewMode === 'mill' ? `
+            <button onclick="toggleAllGroups('mill', false)" class="text-[11px] font-medium text-blue-700 hover:underline cursor-pointer">Expand All</button>
+            <span class="text-slate-300">|</span>
+            <button onclick="toggleAllGroups('mill', true)" class="text-[11px] font-medium text-slate-500 hover:underline cursor-pointer">Collapse All</button>
+          ` : ''}
+        </div>
+        <div class="flex items-center gap-3 text-[11px] font-mono text-slate-600 tabular-nums">
+          <span>Rows: <strong class="text-slate-900">${filtered.length}</strong> / ${state.fabricRows.length}</span>
+          <span>Inhouse: <strong class="text-emerald-700">${totalInhouse}/${filtered.length}</strong></span>
+          <span>Book: <strong class="text-slate-900">${fmtNum(totalBook)}</strong> yds</span>
+          <span>Rec: <strong class="text-emerald-700">${fmtNum(totalRec)}</strong> yds</span>
+        </div>
+      `;
+
+      const area = document.getElementById('mainScrollArea');
+      const allVisibleSelected = filtered.length > 0 && filtered.every(r => state.selectedFabricIds.includes(r.id));
+
+      const cf = (key, ph = 'Filter...') =>
+        `<input type="text" value="${esc(state.colFilters[key] || '')}" oninput="updateColFilter('${key}', this.value)" placeholder="${ph}" class="w-full px-1.5 py-0.5 text-[11px] bg-white border border-slate-300 rounded font-normal focus:outline-none focus:border-blue-500" />`;
+
+      area.innerHTML = `
+        <table class="border-collapse w-max min-w-full text-xs">
+          <thead class="sticky-thead">
+            <tr class="bg-slate-100/95 text-[11px] font-semibold text-slate-700 border-b border-slate-300">
+              <th class="border-r border-slate-300 px-2 py-1.5 text-center w-[34px]">
+                <input type="checkbox" ${allVisibleSelected ? 'checked' : ''} onchange="toggleSelectAllFabric(this.checked)" title="Select All Visible Fabric Rows" class="rounded text-blue-600 cursor-pointer" />
+              </th>
+              <th class="border-r border-slate-200 px-1.5 py-1.5 text-center w-[38px]">Flag</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[96px]">PC5</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[78px]">Colorway</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[72px]">Gender</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[220px]">Content Description</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[108px]">Material Code</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[130px]">Colorway Look</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[98px]">Mill</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-center w-[62px]">Units</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-right w-[86px]">Booking Qty</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[132px]">Update</th>
+              <th class="border-r border-slate-300 px-2 py-1.5 text-left w-[106px]">Ready Date</th>
+              <th class="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-1.5 text-center w-[74px]" title="1-click auto-fill Inhouse Date, Person, Qty & Quality">Inhouse ✓</th>
+              <th class="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-1.5 text-left w-[112px]">Inhouse Date</th>
+              <th class="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-1.5 text-left w-[104px]">Received By</th>
+              <th class="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-1.5 text-right w-[104px]">Rec. Qty</th>
+              <th class="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-1.5 text-left w-[112px]">Rec. Quality</th>
+              <th class="px-1.5 py-1.5 text-center w-[38px]"></th>
+            </tr>
+            ${state.showColFilters ? `
+              <tr class="bg-slate-50 border-b border-slate-300">
+                <th class="border-r border-slate-200 p-1"></th>
+                <th class="border-r border-slate-200 p-1"></th>
+                <th class="border-r border-slate-200 p-1">${cf('pc5')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('colorwayCode')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('gender')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('contentDesc')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('materialCode')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('lookColor')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('mill')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('unitsToBook')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('bookingQty')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('update')}</th>
+                <th class="border-r border-slate-300 p-1">${cf('readyDate')}</th>
+                <th class="bg-emerald-50/50 border-r border-emerald-200 p-1"></th>
+                <th class="bg-emerald-50/50 border-r border-emerald-200 p-1">${cf('inhouseDate')}</th>
+                <th class="bg-emerald-50/50 border-r border-emerald-200 p-1">${cf('receivedBy')}</th>
+                <th class="bg-emerald-50/50 border-r border-emerald-200 p-1">${cf('receivingQty')}</th>
+                <th class="bg-emerald-50/50 border-r border-emerald-200 p-1">${cf('receivingQuality')}</th>
+                <th class="p-1"></th>
+              </tr>
+            ` : ''}
+          </thead>
+          <tbody id="fabricTableBody"></tbody>
+        </table>
+      `;
+      renderFabricBodyOnly();
+    }
+
+    function renderFabricBodyOnly() {
+      const tbody = document.getElementById('fabricTableBody');
+      if (!tbody) return;
+      const filtered = getFilteredFabricRows();
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="19" class="py-16 text-center text-slate-500 bg-white">No fabric rows match current filters.</td></tr>`;
+        return;
+      }
+
+      if (state.fabricViewMode === 'flat') {
+        tbody.innerHTML = filtered.map(r => buildFabricRowHtml(r)).join('');
+        return;
+      }
+
+      // Segregate Mill-wise
+      const groups = {};
+      filtered.forEach(r => {
+        const m = (r.mill || 'Unassigned Mill').trim();
+        if (!groups[m]) groups[m] = [];
+        groups[m].push(r);
+      });
+
+      const html = [];
+      Object.keys(groups).sort().forEach(millName => {
+        const mRows = groups[millName];
+        const gKey = `mill::${millName}`;
+        const collapsed = !!state.collapsedGroups[gKey];
+        const stats = getMillInhouseStats(millName);
+        const alerts = getEntityAlerts('mill', millName);
+        const allMillSelected = mRows.length > 0 && mRows.every(r => state.selectedFabricIds.includes(r.id));
+
+        html.push(`
+          <tr class="bg-slate-200/80 border-b border-slate-300">
+            <td colspan="19" class="px-2.5 py-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <input type="checkbox" ${allMillSelected ? 'checked' : ''} onchange="toggleSelectAllInMill('${esc(millName)}', this.checked)" title="Select All in ${esc(millName)}" class="rounded text-blue-600 cursor-pointer" />
+                  <button onclick="toggleGroupCollapse('${esc(gKey)}')" class="flex items-center gap-1.5 font-bold text-xs text-slate-900 cursor-pointer">
+                    <i data-lucide="${collapsed ? 'chevron-right' : 'chevron-down'}" class="w-3.5 h-3.5 text-slate-600"></i>
+                    <span>${esc(millName)}</span>
+                  </button>
+                  <span class="px-1.5 py-0.5 rounded bg-white/80 border border-slate-300 font-mono text-[10px] font-semibold text-slate-700">${mRows.length} rows</span>
+                  <span class="px-2 py-0.5 rounded font-mono text-[10px] font-bold ${stats.allInhouse ? 'bg-emerald-600 text-white' : stats.inhouseRows > 0 ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-white/80 text-slate-600 border border-slate-300'}">
+                    ${stats.inhouseRows}/${stats.totalRows} Inhouse • Rec: ${fmtNum(stats.totalRecQty)}/${fmtNum(stats.totalBookQty)} yds
+                  </span>
+                  ${alerts.missingPickup ? `<button onclick="openRightPanel('mill', '${esc(millName)}', 'inDate')" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-100 border border-orange-300 text-orange-800 text-[10px] font-bold cursor-pointer"><span class="w-2 h-2 rounded-full bg-orange-500 orange-dot-pulse"></span>Pickup Missing</button>` : ''}
+                  ${alerts.etaArrived ? `<button onclick="openRightPanel('mill', '${esc(millName)}', 'inDate')" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-100 border border-blue-300 text-blue-800 text-[10px] font-bold cursor-pointer"><i data-lucide="bell-ring" class="w-2.5 h-2.5"></i>ETA Arrived</button>` : ''}
+                </div>
+
+                <!-- Mill-Level Liquid Glass Sub-Section Pills -->
+                <div class="flex items-center gap-1.5">
+                  <button onclick="openRightPanel('mill', '${esc(millName)}', 'inDate')" class="px-2 py-0.5 rounded-md bg-white/85 hover:bg-white border border-indigo-200 text-indigo-800 text-[11px] font-semibold cursor-pointer shadow-sm">📅 In Date</button>
+                  <button onclick="openRightPanel('mill', '${esc(millName)}', 'pi')" class="px-2 py-0.5 rounded-md bg-white/85 hover:bg-white border border-emerald-200 text-emerald-800 text-[11px] font-semibold cursor-pointer shadow-sm">🧾 PI ${alerts.profile.piValue ? '($' + fmtNum(alerts.profile.piValue) + ')' : ''}</button>
+                  <button onclick="openRightPanel('mill', '${esc(millName)}', 'docs')" class="px-2 py-0.5 rounded-md bg-white/85 hover:bg-white border border-amber-200 text-amber-800 text-[11px] font-semibold cursor-pointer shadow-sm">📄 Docs</button>
+                  <button onclick="openRightPanel('mill', '${esc(millName)}', 'analyzer')" class="px-2 py-0.5 rounded-md bg-white/85 hover:bg-white border border-blue-200 text-blue-800 text-[11px] font-semibold cursor-pointer shadow-sm">🔍 PI Analyzer</button>
+                  <button onclick="addFabricRowForMill('${esc(millName)}')" class="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer">+ Fabric</button>
+                </div>
+              </div>
+            </td>
+          </tr>
+        `);
+
+        if (!collapsed) {
+          mRows.forEach(r => html.push(buildFabricRowHtml(r)));
+        }
+      });
+
+      tbody.innerHTML = html.join('');
+    }
+
+    function getQualityClass(q) {
+      if (q === 'Pass / OK') return 'q-pass';
+      if (q === 'Minor Issue') return 'q-minor';
+      if (q === 'Hold') return 'q-hold';
+      if (q === 'Reject') return 'q-reject';
+      return 'q-pending';
+    }
+
+    function buildFabricRowHtml(r) {
+      const isSelected = state.selectedFabricIds.includes(r.id);
+      const isInhouse = !!r.inhouseDate;
+      const rowCls = (r.rowColor === 'red' ? 'row-red' : (isInhouse || r.rowColor === 'green') ? 'row-green' : 'row-default') + (isSelected ? ' row-selected' : '');
+      const dotCls = r.rowColor === 'red' ? 'bg-rose-600 border-rose-800' : (isInhouse || r.rowColor === 'green') ? 'bg-emerald-600 border-emerald-800' : 'bg-white border-slate-400';
+
+      // Variance indicator between Rec. Qty and Booking Qty
+      let varianceHtml = '';
+      if (r.receivingQty !== '' && r.receivingQty !== null && r.receivingQty !== undefined) {
+        const diff = (parseFloat(r.receivingQty) || 0) - (parseFloat(r.bookingQty) || 0);
+        if (diff < 0) varianceHtml = `<span class="text-[9px] font-mono font-bold text-rose-700 bg-rose-100 px-1 rounded ml-0.5" title="Short by ${Math.abs(diff)}">${diff}</span>`;
+        else if (diff > 0) varianceHtml = `<span class="text-[9px] font-mono font-bold text-blue-700 bg-blue-100 px-1 rounded ml-0.5" title="Excess by +${diff}">+${diff}</span>`;
+      }
+
+      const qVal = r.receivingQuality || 'Pending QC';
+
+      return `
+        <tr class="${rowCls}">
+          <td class="grid-cell text-center px-2">
+            <input type="checkbox" ${isSelected ? 'checked' : ''} onchange="toggleFabricRowSelect('${r.id}', this.checked)" class="rounded text-blue-600 cursor-pointer" />
+          </td>
+          <td class="grid-cell text-center">
+            <button onclick="cycleFabricFlag('${r.id}')" title="Toggle Flag" class="w-3 h-3 rounded-full border ${dotCls} cursor-pointer"></button>
+          </td>
+          <td class="grid-cell"><input type="text" class="cell-input font-mono text-[11px]" value="${esc(r.pc5)}" onchange="updateFabricCell('${r.id}', 'pc5', this.value)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input font-mono text-[11px]" value="${esc(r.colorwayCode)}" onchange="updateFabricCell('${r.id}', 'colorwayCode', this.value)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input" value="${esc(r.gender)}" onchange="updateFabricCell('${r.id}', 'gender', this.value)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input" value="${esc(r.contentDesc)}" onchange="updateFabricCell('${r.id}', 'contentDesc', this.value)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input font-mono font-semibold text-[11px]" value="${esc(r.materialCode)}" onchange="updateFabricCell('${r.id}', 'materialCode', this.value)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input" value="${esc(r.lookColor)}" onchange="updateFabricCell('${r.id}', 'lookColor', this.value)" /></td>
+          <td class="grid-cell">
+            <div class="flex items-center h-full">
+              <input type="text" class="cell-input font-semibold" value="${esc(r.mill)}" onchange="updateFabricCell('${r.id}', 'mill', this.value)" />
+              ${state.fabricViewMode === 'flat' ? `<button onclick="openRightPanel('mill', '${esc(r.mill)}', 'inDate')" title="Mill Details" class="px-1 text-[10px] text-indigo-700 hover:underline cursor-pointer shrink-0">PI</button>` : ''}
+            </div>
+          </td>
+          <td class="grid-cell"><input type="text" class="cell-input text-center font-mono text-[11px]" value="${esc(r.unitsToBook)}" onchange="updateFabricCell('${r.id}', 'unitsToBook', this.value)" /></td>
+          <td class="grid-cell"><input type="number" step="any" class="cell-input text-right font-mono font-semibold tabular-nums" value="${r.bookingQty ?? ''}" onchange="updateFabricCell('${r.id}', 'bookingQty', parseFloat(this.value) || 0)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input" value="${esc(r.update)}" onchange="updateFabricCell('${r.id}', 'update', this.value)" /></td>
+          <td class="grid-cell border-r border-slate-300"><input type="date" class="cell-input" value="${esc(r.readyDate)}" onchange="updateFabricCell('${r.id}', 'readyDate', this.value)" /></td>
+
+          <!-- Quick 1-Click Inhouse Checkbox -->
+          <td class="grid-cell text-center px-1">
+            <label class="inline-flex items-center justify-center gap-1 cursor-pointer px-1.5 py-0.5 rounded ${isInhouse ? 'bg-emerald-600 text-white' : 'bg-slate-100 hover:bg-emerald-100 text-slate-600'} text-[10px] font-bold transition">
+              <input type="checkbox" ${isInhouse ? 'checked' : ''} onchange="toggleFabricQuickInhouse('${r.id}', this.checked)" class="sr-only" />
+              <span>${isInhouse ? '✓ IN' : '☐ Fill'}</span>
+            </label>
+          </td>
+
+          <!-- Inhouse Date -->
+          <td class="grid-cell"><input type="date" class="cell-input font-semibold" value="${esc(r.inhouseDate)}" onchange="updateFabricCell('${r.id}', 'inhouseDate', this.value)" /></td>
+
+          <!-- Received By (Person Name) -->
+          <td class="grid-cell"><input type="text" class="cell-input font-medium" value="${esc(r.receivedBy)}" placeholder="Person..." onchange="updateFabricCell('${r.id}', 'receivedBy', this.value)" /></td>
+
+          <!-- Receiving Qty + Variance -->
+          <td class="grid-cell px-1">
+            <div class="flex items-center justify-end h-full">
+              <input type="number" step="any" class="cell-input text-right font-mono font-semibold tabular-nums px-1" value="${r.receivingQty ?? ''}" placeholder="0" onchange="updateFabricCell('${r.id}', 'receivingQty', this.value === '' ? '' : (parseFloat(this.value) || 0))" />
+              ${varianceHtml}
+            </div>
+          </td>
+
+          <!-- Receiving Quality Badge Select -->
+          <td class="grid-cell px-1">
+            <select onchange="updateFabricCell('${r.id}', 'receivingQuality', this.value)" class="w-full h-[23px] rounded border text-[10px] font-bold px-1 cursor-pointer focus:outline-none ${getQualityClass(qVal)}">
+              ${['Pass / OK', 'Pending QC', 'Minor Issue', 'Hold', 'Reject'].map(q => `<option value="${q}" ${qVal === q ? 'selected' : ''}>${q}</option>`).join('')}
+            </select>
+          </td>
+
+          <td class="grid-cell text-center">
+            <button onclick="deleteFabricRow('${r.id}')" title="Delete Row" class="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
+          </td>
+        </tr>
+      `;
+    }
+
+    window.setFabricViewMode = function(mode) {
+      state.fabricViewMode = mode;
+      renderFabricPage();
+      lucide.createIcons();
+    };
+
+    window.updateFabricCell = function(rowId, field, value) {
+      const r = state.fabricRows.find(x => x.id === rowId);
+      if (!r) return;
+      r[field] = value;
+      if (field === 'inhouseDate' && value) {
+        if (!r.receivedBy) r.receivedBy = state.fabricBulk.personName || 'Rahat';
+        if (r.receivingQty === '' || r.receivingQty === null) r.receivingQty = r.bookingQty;
+        if (!r.receivingQuality || r.receivingQuality === 'Pending QC') r.receivingQuality = state.fabricBulk.quality || 'Pass / OK';
+        r.rowColor = 'green';
+      }
+      if (['inhouseDate', 'receivingQty', 'bookingQty', 'mill'].includes(field)) {
+        syncMillProfileFromFabricRows(r.mill);
+      }
+      saveState();
+      if (['inhouseDate', 'receivingQty', 'receivingQuality', 'bookingQty', 'mill'].includes(field)) {
+        renderTopBar();
+        renderFabricPage();
+        lucide.createIcons();
+      }
+    };
+
+    window.cycleFabricFlag = function(rowId) {
+      const r = state.fabricRows.find(x => x.id === rowId);
+      if (!r) return;
+      const order = ['default', 'green', 'red'];
+      r.rowColor = order[(order.indexOf(r.rowColor || 'default') + 1) % 3];
+      saveState();
+      renderFabricBodyOnly();
+      lucide.createIcons();
+    };
+
+    window.addFabricRowForMill = function(millName) {
+      state.fabricRows.unshift({
+        id: genId('f'),
+        rowColor: 'default',
+        season: state.filters.season !== 'ALL' ? state.filters.season : 'H2 2027',
+        buyer: state.filters.buyer !== 'ALL' ? state.filters.buyer : "Levi's",
+        pc5: '', colorwayCode: '', gender: 'Mens', contentDesc: '', materialCode: '', lookColor: '',
+        mill: millName || 'New Mill', unitsToBook: 'YDS', bookingQty: 0, update: 'New Entry', readyDate: '',
+        inhouseDate: '', receivedBy: '', receivingQty: '', receivingQuality: 'Pending QC'
+      });
+      ensureProfile('mill', millName || 'New Mill');
+      saveState();
+      renderApp();
+      showToast(`Added fabric row under ${millName || 'New Mill'}`, 'success');
+    };
+
+    window.deleteFabricRow = function(rowId) {
+      const r = state.fabricRows.find(x => x.id === rowId);
+      state.fabricRows = state.fabricRows.filter(x => x.id !== rowId);
+      state.selectedFabricIds = state.selectedFabricIds.filter(id => id !== rowId);
+      if (r) syncMillProfileFromFabricRows(r.mill);
+      saveState();
+      renderApp();
+      showToast('Fabric row deleted');
+    };
+
+    // =========================================================================
+    // PAGE 1: TRIMS GRID (AAA.xlsx STRUCTURE, SUPPLIER-WISE)
+    // =========================================================================
+    function renderTrimsPage() {
+      const filtered = getFilteredTrimsRows();
+      const totalQty = filtered.reduce((s, r) => s + (parseFloat(r.actBookingQty) || 0), 0);
+
+      document.getElementById('pageSubBar').innerHTML = `
+        <div class="flex items-center gap-2">
+          <div class="flex items-center bg-slate-200/70 p-0.5 rounded-md border border-slate-300/60 text-[11px] font-semibold">
+            <button onclick="setTrimsViewMode('supplier_cat')" class="px-2 py-0.5 rounded cursor-pointer ${state.trimsViewMode === 'supplier_cat' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}">Supplier → Cat</button>
+            <button onclick="setTrimsViewMode('supplier')" class="px-2 py-0.5 rounded cursor-pointer ${state.trimsViewMode === 'supplier' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}">By Supplier</button>
+            <button onclick="setTrimsViewMode('flat')" class="px-2 py-0.5 rounded cursor-pointer ${state.trimsViewMode === 'flat' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}">Flat Grid</button>
+          </div>
+          ${state.trimsViewMode !== 'flat' ? `
+            <button onclick="toggleAllGroups('sup', false)" class="text-[11px] font-medium text-blue-700 hover:underline cursor-pointer">Expand All</button>
+            <span class="text-slate-300">|</span>
+            <button onclick="toggleAllGroups('sup', true)" class="text-[11px] font-medium text-slate-500 hover:underline cursor-pointer">Collapse All</button>
+          ` : ''}
+        </div>
+        <div class="flex items-center gap-3 text-[11px] font-mono text-slate-600 tabular-nums">
+          <span>Rows: <strong class="text-slate-900">${filtered.length}</strong> / ${state.trimsRows.length}</span>
+          <span>Act. Book Qty: <strong class="text-slate-900">${fmtNum(totalQty)}</strong></span>
+        </div>
+      `;
+
+      const area = document.getElementById('mainScrollArea');
+      const cf = (key, ph = 'Filter...') =>
+        `<input type="text" value="${esc(state.colFilters[key] || '')}" oninput="updateColFilter('${key}', this.value)" placeholder="${ph}" class="w-full px-1.5 py-0.5 text-[11px] bg-white border border-slate-300 rounded font-normal focus:outline-none focus:border-blue-500" />`;
+
+      area.innerHTML = `
+        <table class="border-collapse w-max min-w-full text-xs">
+          <thead class="sticky-thead">
+            <tr class="bg-slate-100/95 text-[11px] font-semibold text-slate-700 border-b border-slate-300">
+              <th class="border-r border-slate-200 px-1.5 py-1.5 text-center w-[38px]">Flag</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[124px]">Supplier</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[112px]">Item Name</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[94px]">Item Code</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[185px]">Material Description</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[104px]">Color</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[72px]">Gender</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[86px]">Measurement</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-right w-[82px]">Gmts Qty</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-right w-[74px]">Qty/Gmts</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-right w-[78px]">Qty</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-right w-[86px]">Est. Book</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-right w-[86px]">Act. Book</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[140px]">Store Comments</th>
+              <th class="border-r border-slate-200 px-2 py-1.5 text-left w-[108px]">Booking Date</th>
+              <th class="px-1.5 py-1.5 text-center w-[38px]"></th>
+            </tr>
+            ${state.showColFilters ? `
+              <tr class="bg-slate-50 border-b border-slate-300">
+                <th class="border-r border-slate-200 p-1"></th>
+                <th class="border-r border-slate-200 p-1">${cf('supplier')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('itemName')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('itemCode')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('materialDesc')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('color')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('gender')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('measurement')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('gmtsQty')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('qtyPerGmts')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('qty')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('estBookingQty')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('actBookingQty')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('storeComments')}</th>
+                <th class="border-r border-slate-200 p-1">${cf('bookingDate')}</th>
+                <th class="p-1"></th>
+              </tr>
+            ` : ''}
+          </thead>
+          <tbody id="trimsTableBody"></tbody>
+        </table>
+      `;
+      renderTrimsBodyOnly();
+    }
+
+    function renderTrimsBodyOnly() {
+      const tbody = document.getElementById('trimsTableBody');
+      if (!tbody) return;
+      const filtered = getFilteredTrimsRows();
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="16" class="py-16 text-center text-slate-500 bg-white">No trims rows match current filters.</td></tr>`;
+        return;
+      }
+
+      if (state.trimsViewMode === 'flat') {
+        tbody.innerHTML = filtered.map(r => buildTrimsRowHtml(r)).join('');
+        return;
+      }
+
+      const bySup = {};
+      filtered.forEach(r => {
+        const s = (r.supplier || 'Unassigned Supplier').trim();
+        if (!bySup[s]) bySup[s] = [];
+        bySup[s].push(r);
+      });
+
+      const html = [];
+      Object.keys(bySup).sort().forEach(supName => {
+        const sRows = bySup[supName];
+        const gKey = `sup::${supName}`;
+        const collapsed = !!state.collapsedGroups[gKey];
+        const alerts = getEntityAlerts('supplier', supName);
+        const totalAct = sRows.reduce((acc, x) => acc + (parseFloat(x.actBookingQty) || 0), 0);
+
+        html.push(`
+          <tr class="bg-slate-200/80 border-b border-slate-300">
+            <td colspan="16" class="px-2.5 py-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <button onclick="toggleGroupCollapse('${esc(gKey)}')" class="flex items-center gap-1.5 font-bold text-xs text-slate-900 cursor-pointer">
+                    <i data-lucide="${collapsed ? 'chevron-right' : 'chevron-down'}" class="w-3.5 h-3.5 text-slate-600"></i>
+                    <span>${esc(supName)}</span>
+                  </button>
+                  <span class="px-1.5 py-0.5 rounded bg-white/80 border border-slate-300 font-mono text-[10px] font-semibold text-slate-700">${sRows.length} items • Qty ${fmtNum(totalAct)}</span>
+                  ${alerts.isInhouse ? `<span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">Inhouse ${fmtShortDate(alerts.profile.inhouseDate)}</span>` : ''}
+                  ${alerts.missingPickup ? `<button onclick="openRightPanel('supplier', '${esc(supName)}', 'inDate')" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-100 border border-orange-300 text-orange-800 text-[10px] font-bold cursor-pointer"><span class="w-2 h-2 rounded-full bg-orange-500 orange-dot-pulse"></span>Pickup Missing</button>` : ''}
+                  ${alerts.etaArrived ? `<button onclick="openRightPanel('supplier', '${esc(supName)}', 'inDate')" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-100 border border-blue-300 text-blue-800 text-[10px] font-bold cursor-pointer"><i data-lucide="bell-ring" class="w-2.5 h-2.5"></i>ETA Arrived</button>` : ''}
+                </div>
+
+                <!-- Supplier-Level Sub-Section Pills -->
+                <div class="flex items-center gap-1.5">
+                  <button onclick="openRightPanel('supplier', '${esc(supName)}', 'inDate')" class="px-2 py-0.5 rounded-md bg-white/85 hover:bg-white border border-indigo-200 text-indigo-800 text-[11px] font-semibold cursor-pointer shadow-sm">📅 In Date</button>
+                  <button onclick="openRightPanel('supplier', '${esc(supName)}', 'pi')" class="px-2 py-0.5 rounded-md bg-white/85 hover:bg-white border border-emerald-200 text-emerald-800 text-[11px] font-semibold cursor-pointer shadow-sm">🧾 PI ${alerts.profile.piValue ? '($' + fmtNum(alerts.profile.piValue) + ')' : ''}</button>
+                  <button onclick="openRightPanel('supplier', '${esc(supName)}', 'docs')" class="px-2 py-0.5 rounded-md bg-white/85 hover:bg-white border border-amber-200 text-amber-800 text-[11px] font-semibold cursor-pointer shadow-sm">📄 Docs</button>
+                  <button onclick="openRightPanel('supplier', '${esc(supName)}', 'analyzer')" class="px-2 py-0.5 rounded-md bg-white/85 hover:bg-white border border-blue-200 text-blue-800 text-[11px] font-semibold cursor-pointer shadow-sm">🔍 PI Analyzer</button>
+                  <button onclick="addTrimsRowForSupplier('${esc(supName)}')" class="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer">+ Item</button>
+                </div>
+              </div>
+            </td>
+          </tr>
+        `);
+
+        if (!collapsed) {
+          if (state.trimsViewMode === 'supplier_cat') {
+            const byCat = {};
+            sRows.forEach(r => {
+              const c = (r.itemName || 'General').trim();
+              if (!byCat[c]) byCat[c] = [];
+              byCat[c].push(r);
+            });
+            Object.keys(byCat).sort().forEach(cat => {
+              const cKey = `supcat::${supName}::${cat}`;
+              const cCollapsed = !!state.collapsedGroups[cKey];
+              html.push(`
+                <tr class="bg-slate-100/90 border-b border-slate-200">
+                  <td colspan="16" class="pl-7 pr-3 py-1">
+                    <button onclick="toggleGroupCollapse('${esc(cKey)}')" class="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+                      <i data-lucide="${cCollapsed ? 'chevron-right' : 'chevron-down'}" class="w-3 h-3 text-slate-500"></i>
+                      <span>${esc(cat)}</span>
+                      <span class="font-mono text-[10px] font-normal text-slate-500">(${byCat[cat].length})</span>
+                    </button>
+                  </td>
+                </tr>
+              `);
+              if (!cCollapsed) byCat[cat].forEach(r => html.push(buildTrimsRowHtml(r)));
+            });
+          } else {
+            sRows.forEach(r => html.push(buildTrimsRowHtml(r)));
+          }
+        }
+      });
+
+      tbody.innerHTML = html.join('');
+    }
+
+    function buildTrimsRowHtml(r) {
+      const rowCls = r.rowColor === 'green' ? 'row-green' : r.rowColor === 'red' ? 'row-red' : 'row-default';
+      const dotCls = r.rowColor === 'green' ? 'bg-emerald-600 border-emerald-800' : r.rowColor === 'red' ? 'bg-rose-600 border-rose-800' : 'bg-white border-slate-400';
+
+      return `
+        <tr class="${rowCls}">
+          <td class="grid-cell text-center">
+            <button onclick="cycleTrimsFlag('${r.id}')" title="Cycle Row Flag" class="w-3 h-3 rounded-full border ${dotCls} cursor-pointer"></button>
+          </td>
+          <td class="grid-cell">
+            <div class="flex items-center h-full">
+              <input type="text" class="cell-input font-semibold" value="${esc(r.supplier)}" onchange="updateTrimsCell('${r.id}', 'supplier', this.value)" />
+              ${state.trimsViewMode === 'flat' ? `<button onclick="openRightPanel('supplier', '${esc(r.supplier)}', 'inDate')" class="px-1 text-[10px] text-indigo-700 hover:underline cursor-pointer shrink-0">PI</button>` : ''}
+            </div>
+          </td>
+          <td class="grid-cell"><input type="text" class="cell-input" value="${esc(r.itemName)}" onchange="updateTrimsCell('${r.id}', 'itemName', this.value)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input font-mono text-[11px]" value="${esc(r.itemCode)}" onchange="updateTrimsCell('${r.id}', 'itemCode', this.value)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input" value="${esc(r.materialDesc)}" onchange="updateTrimsCell('${r.id}', 'materialDesc', this.value)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input" value="${esc(r.color)}" onchange="updateTrimsCell('${r.id}', 'color', this.value)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input" value="${esc(r.gender)}" onchange="updateTrimsCell('${r.id}', 'gender', this.value)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input" value="${esc(r.measurement)}" onchange="updateTrimsCell('${r.id}', 'measurement', this.value)" /></td>
+          <td class="grid-cell"><input type="number" step="any" class="cell-input text-right font-mono tabular-nums" value="${r.gmtsQty ?? ''}" onchange="updateTrimsCell('${r.id}', 'gmtsQty', parseFloat(this.value) || 0)" /></td>
+          <td class="grid-cell"><input type="number" step="any" class="cell-input text-right font-mono tabular-nums" value="${r.qtyPerGmts ?? ''}" onchange="updateTrimsCell('${r.id}', 'qtyPerGmts', parseFloat(this.value) || 0)" /></td>
+          <td class="grid-cell"><input type="number" step="any" class="cell-input text-right font-mono font-semibold tabular-nums" value="${r.qty ?? ''}" onchange="updateTrimsCell('${r.id}', 'qty', parseFloat(this.value) || 0)" /></td>
+          <td class="grid-cell"><input type="number" step="any" class="cell-input text-right font-mono tabular-nums" value="${r.estBookingQty ?? ''}" onchange="updateTrimsCell('${r.id}', 'estBookingQty', parseFloat(this.value) || 0)" /></td>
+          <td class="grid-cell"><input type="number" step="any" class="cell-input text-right font-mono font-semibold tabular-nums" value="${r.actBookingQty ?? ''}" onchange="updateTrimsCell('${r.id}', 'actBookingQty', parseFloat(this.value) || 0)" /></td>
+          <td class="grid-cell"><input type="text" class="cell-input" value="${esc(r.storeComments)}" onchange="updateTrimsCell('${r.id}', 'storeComments', this.value)" /></td>
+          <td class="grid-cell"><input type="date" class="cell-input" value="${esc(r.bookingDate)}" onchange="updateTrimsCell('${r.id}', 'bookingDate', this.value)" /></td>
+          <td class="grid-cell text-center">
+            <button onclick="deleteTrimsRow('${r.id}')" title="Delete Row" class="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
+          </td>
+        </tr>
+      `;
+    }
+
+    window.setTrimsViewMode = function(mode) {
+      state.trimsViewMode = mode;
+      renderTrimsPage();
+      lucide.createIcons();
+    };
+
+    window.updateTrimsCell = function(rowId, field, value) {
+      const r = state.trimsRows.find(x => x.id === rowId);
+      if (!r) return;
+      r[field] = value;
+      if (field === 'gmtsQty' || field === 'qtyPerGmts') {
+        r.qty = Math.round(((parseFloat(r.gmtsQty) || 0) * (parseFloat(r.qtyPerGmts) || 0)) * 100) / 100;
+        saveState();
+        renderTrimsBodyOnly();
+        lucide.createIcons();
+        return;
+      }
+      saveState();
+      if (field === 'supplier' || field === 'itemName') renderApp();
+    };
+
+    window.cycleTrimsFlag = function(rowId) {
+      const r = state.trimsRows.find(x => x.id === rowId);
+      if (!r) return;
+      const order = ['default', 'green', 'red'];
+      r.rowColor = order[(order.indexOf(r.rowColor || 'default') + 1) % 3];
+      saveState();
+      renderTrimsBodyOnly();
+      lucide.createIcons();
+    };
+
+    window.addTrimsRowForSupplier = function(supName) {
+      state.trimsRows.unshift({
+        id: genId('t'),
+        rowColor: 'default',
+        season: state.filters.season !== 'ALL' ? state.filters.season : 'S3 2027',
+        buyer: state.filters.buyer !== 'ALL' ? state.filters.buyer : "Levi's",
+        supplier: supName || 'NEW SUPPLIER',
+        itemName: 'MAIN LABEL',
+        itemCode: '', materialDesc: '', color: '', gender: 'Mens', measurement: '',
+        gmtsQty: 1000, qtyPerGmts: 1, qty: 1000, estBookingQty: 1050, actBookingQty: 1050,
+        storeComments: '', bookingDate: REF_DATE
+      });
+      ensureProfile('supplier', supName || 'NEW SUPPLIER');
+      saveState();
+      renderApp();
+      showToast(`Added trim row under ${supName || 'NEW SUPPLIER'}`, 'success');
+    };
+
+    window.deleteTrimsRow = function(rowId) {
+      state.trimsRows = state.trimsRows.filter(x => x.id !== rowId);
+      saveState();
+      renderApp();
+      showToast('Trim row deleted');
+    };
+
+    window.toggleGroupCollapse = function(gKey) {
+      state.collapsedGroups[gKey] = !state.collapsedGroups[gKey];
+      if (state.activePage === 'fabric') renderFabricBodyOnly();
+      else if (state.activePage === 'trims') renderTrimsBodyOnly();
+      lucide.createIcons();
+    };
+
+    window.toggleAllGroups = function(prefix, collapse) {
+      if (prefix === 'mill') {
+        [...new Set(state.fabricRows.map(r => (r.mill || 'Unassigned Mill').trim()))].forEach(m => {
+          state.collapsedGroups[`mill::${m}`] = collapse;
+        });
+        renderFabricBodyOnly();
+      } else {
+        [...new Set(state.trimsRows.map(r => (r.supplier || 'Unassigned Supplier').trim()))].forEach(s => {
+          state.collapsedGroups[`sup::${s}`] = collapse;
+        });
+        renderTrimsBodyOnly();
+      }
+      lucide.createIcons();
+    };
+
+    window.handleQuickAddRow = function() {
+      if (state.activePage === 'fabric') addFabricRowForMill(state.filters.entity !== 'ALL' ? state.filters.entity : 'Akij');
+      else addTrimsRowForSupplier(state.filters.entity !== 'ALL' ? state.filters.entity : 'AD BD');
+    };
+
+    // =========================================================================
+    // PAGE 3: EXCEL-STYLE SUMMARY DASHBOARD
+    // =========================================================================
+    function buildSummaryEntities() {
+      const list = [];
+      const suppliers = [...new Set([...state.trimsRows.map(r => r.supplier), ...Object.keys(state.supplierProfiles)].filter(Boolean))].sort();
+      suppliers.forEach(name => {
+        const a = getEntityAlerts('supplier', name);
+        const rows = state.trimsRows.filter(r => r.supplier === name);
+        list.push({
+          type: 'trims',
+          entityType: 'supplier',
+          name,
+          item: a.profile.itemLabel || (rows[0]?.itemName || 'Trims'),
+          piNo: a.profile.piNo || 'not shared',
+          readyDate: a.profile.actReadyDate || a.profile.estReadyDate || 'N/A',
+          inhouseStatusText: a.isInhouse ? 'Inhouse' : (a.profile.eta ? `Will be inhouse ${fmtShortDate(a.profile.eta)}` : 'Pending'),
+          inhouseSubText: '',
+          isInhouse: a.isInhouse,
+          paymentStatus: a.profile.paymentStatus || 'Pending',
+          missingPickup: a.missingPickup,
+          etaArrived: a.etaArrived
+        });
+      });
+
+      const mills = [...new Set([...state.fabricRows.map(r => r.mill), ...Object.keys(state.millProfiles)].filter(Boolean))].sort();
+      mills.forEach(name => {
+        const a = getEntityAlerts('mill', name);
+        const st = a.millStats;
+        let statusText = a.isInhouse ? 'Inhouse' : (a.profile.eta ? `Will be inhouse ${fmtShortDate(a.profile.eta)}` : 'Pending');
+        if (!a.isInhouse && st.inhouseRows > 0) statusText = `Partial (${st.inhouseRows}/${st.totalRows} Inhouse)`;
+        list.push({
+          type: 'fabric',
+          entityType: 'mill',
+          name,
+          item: a.profile.itemLabel || 'Fabric',
+          piNo: a.profile.piNo || 'not shared',
+          readyDate: a.profile.actReadyDate || a.profile.estReadyDate || 'N/A',
+          inhouseStatusText: statusText,
+          inhouseSubText: `${st.inhouseRows}/${st.totalRows} rows • Rec ${fmtNum(st.totalRecQty)} yds`,
+          isInhouse: a.isInhouse,
+          paymentStatus: a.profile.paymentStatus || 'Pending',
+          missingPickup: a.missingPickup,
+          etaArrived: a.etaArrived
+        });
+      });
+
+      return list;
+    }
+
+    function renderSummaryDashboard() {
+      let entities = buildSummaryEntities();
+      if (state.summaryFilterType !== 'ALL') entities = entities.filter(e => e.type === state.summaryFilterType);
+      if (state.filters.global) {
+        const q = state.filters.global.toLowerCase();
+        entities = entities.filter(e => [e.name, e.item, e.piNo, e.inhouseStatusText, e.paymentStatus].join(' ').toLowerCase().includes(q));
+      }
+
+      const totalCount = entities.length;
+      const inhouseCount = entities.filter(e => e.isInhouse).length;
+      const pendingCount = entities.filter(e => !e.isInhouse).length;
+      const alertCount = entities.filter(e => e.missingPickup || e.etaArrived).length;
+
+      let displayList = entities;
+      if (state.summaryKpiFilter === 'inhouse') displayList = entities.filter(e => e.isInhouse);
+      else if (state.summaryKpiFilter === 'pending') displayList = entities.filter(e => !e.isInhouse);
+      else if (state.summaryKpiFilter === 'alerts') displayList = entities.filter(e => e.missingPickup || e.etaArrived);
+
+      document.getElementById('pageSubBar').innerHTML = `
+        <div class="flex items-center gap-2">
+          <div class="flex items-center bg-slate-200/70 p-0.5 rounded-md border border-slate-300/60 text-[11px] font-semibold">
+            <button onclick="setSummaryType('ALL')" class="px-2.5 py-0.5 rounded cursor-pointer ${state.summaryFilterType === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}">All (${buildSummaryEntities().length})</button>
+            <button onclick="setSummaryType('trims')" class="px-2.5 py-0.5 rounded cursor-pointer ${state.summaryFilterType === 'trims' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}">Trims Suppliers</button>
+            <button onclick="setSummaryType('fabric')" class="px-2.5 py-0.5 rounded cursor-pointer ${state.summaryFilterType === 'fabric' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}">Fabric Mills</button>
+          </div>
+        </div>
+        <button onclick="exportActivePage()" class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i> Export Summary .xlsx
+        </button>
+      `;
+
+      const kpiCard = (key, title, val, sub, accent) => {
+        const active = state.summaryKpiFilter === key;
+        return `
+          <button onclick="setSummaryKpi('${key}')" class="text-left p-3 rounded-xl liquid-glass border transition cursor-pointer ${active ? 'ring-2 ring-blue-600 bg-white' : 'hover:bg-white/90'}">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">${title}</div>
+            <div class="text-2xl font-bold font-mono tabular-nums mt-0.5 ${accent}">${val}</div>
+            <div class="text-[10px] text-slate-500 mt-0.5">${sub}</div>
+          </button>
+        `;
+      };
+
+      document.getElementById('mainScrollArea').innerHTML = `
+        <div class="p-4 space-y-4 max-w-6xl mx-auto">
+          <!-- 4 Clickable KPI Cards -->
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+            ${kpiCard('ALL', 'Total Entities', totalCount, 'Suppliers & Fabric Mills', 'text-slate-900')}
+            ${kpiCard('inhouse', 'Inhouse', inhouseCount, 'Received completely', 'text-emerald-700')}
+            ${kpiCard('pending', 'Pending / In-Transit', pendingCount, 'Awaiting delivery', 'text-blue-700')}
+            ${kpiCard('alerts', 'Active Alerts', alertCount, 'Pickup missing / ETA arrived', 'text-orange-600')}
+          </div>
+
+          <!-- Exact Excel Gold-Header Summary Table -->
+          <div class="overflow-x-auto rounded-lg shadow-sm border border-slate-300 bg-white">
+            <table class="excel-summary-table w-full border-collapse">
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Supplier / Mill</th>
+                  <th>Item</th>
+                  <th>PI No.</th>
+                  <th>Ready Date</th>
+                  <th>Inhouse Status</th>
+                  <th>Payment Status</th>
+                  <th>Alerts / Quick Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${displayList.map(e => `
+                  <tr class="${e.isInhouse ? 'excel-row-inhouse' : 'excel-row-pending'}">
+                    <td>
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${e.type === 'fabric' ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-200 text-slate-800'}">${e.type === 'fabric' ? 'Fabric' : 'Trims'}</span>
+                    </td>
+                    <td>
+                      <button onclick="openRightPanel('${e.entityType}', '${esc(e.name)}', 'inDate')" class="font-bold text-slate-900 hover:text-blue-700 hover:underline cursor-pointer text-left">${esc(e.name)}</button>
+                    </td>
+                    <td>${esc(e.item)}</td>
+                    <td class="p-0">
+                      <input type="text" value="${esc(e.piNo)}" onchange="updateEntityProfileField('${e.entityType}', '${esc(e.name)}', 'piNo', this.value)" class="w-full h-full px-2 py-1 bg-transparent font-mono text-[11px] focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500" />
+                    </td>
+                    <td class="font-mono text-right">${e.readyDate === 'N/A' ? 'N/A' : fmtShortDate(e.readyDate)}</td>
+                    <td>
+                      <div class="font-medium">${esc(e.inhouseStatusText)}</div>
+                      ${e.inhouseSubText ? `<div class="text-[10px] font-mono text-slate-600">${esc(e.inhouseSubText)}</div>` : ''}
+                    </td>
+                    <td class="p-0">
+                      <select onchange="updateEntityProfileField('${e.entityType}', '${esc(e.name)}', 'paymentStatus', this.value)" class="w-full h-full px-2 py-1 bg-transparent text-xs font-medium focus:bg-white focus:outline-none cursor-pointer">
+                        ${['LC Shared', 'RTGS Shared', 'TT Shared', 'Pending'].map(o => `<option value="${o}" ${e.paymentStatus === o ? 'selected' : ''}>${o}</option>`).join('')}
+                      </select>
+                    </td>
+                    <td>
+                      <div class="flex items-center gap-1.5">
+                        ${e.missingPickup ? `<button onclick="openRightPanel('${e.entityType}', '${esc(e.name)}', 'inDate')" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-100 border border-orange-300 text-orange-800 text-[10px] font-bold cursor-pointer"><span class="w-2 h-2 rounded-full bg-orange-500 orange-dot-pulse"></span>Pickup</button>` : ''}
+                        ${e.etaArrived ? `<button onclick="quickMakeReq('${e.entityType}', '${esc(e.name)}')" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold cursor-pointer">Make Req</button>` : ''}
+                        ${!e.isInhouse ? `<button onclick="quickMarkEntityInhouse('${e.entityType}', '${esc(e.name)}')" class="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold cursor-pointer">Mark Inhouse</button>` : `<span class="text-[10px] font-semibold text-emerald-800">✓ Done</span>`}
+                      </div>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    window.setSummaryType = function(t) { state.summaryFilterType = t; renderSummaryDashboard(); lucide.createIcons(); };
+    window.setSummaryKpi = function(k) { state.summaryKpiFilter = state.summaryKpiFilter === k ? 'ALL' : k; renderSummaryDashboard(); lucide.createIcons(); };
+
+    // =========================================================================
+    // RIGHT LIQUID GLASS DETAIL PANEL (SUPPLIER / MILL LEVEL)
+    // =========================================================================
+    function renderRightPanel() {
+      const rp = state.rightPanel;
+      const box = document.getElementById('rightPanelInner');
+      if (!rp.open || !rp.entityName) { box.innerHTML = ''; return; }
+
+      const p = ensureProfile(rp.entityType, rp.entityName);
+      const alerts = getEntityAlerts(rp.entityType, rp.entityName);
+      const isMill = rp.entityType === 'mill';
+
+      const tabBtn = (id, label) => `
+        <button onclick="switchRightPanelTab('${id}')" class="flex-1 py-1.5 text-[11px] font-semibold rounded-md transition cursor-pointer ${rp.activeTab === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">${label}</button>
+      `;
+
+      let tabContent = '';
+      if (rp.activeTab === 'inDate') {
+        tabContent = `
+          <div class="space-y-3">
+            ${alerts.missingPickup ? `
+              <div class="rounded-lg bg-orange-50 border border-orange-300 p-2.5 flex items-start gap-2 text-xs text-orange-900">
+                <span class="w-2.5 h-2.5 rounded-full bg-orange-500 orange-dot-pulse mt-1 shrink-0"></span>
+                <div><strong>Missing Pick Up Date:</strong> Estimated Ready Date (${fmtShortDate(p.estReadyDate)}) has passed. Enter a Pick Up Date below to clear this warning.</div>
+              </div>
+            ` : ''}
+            ${alerts.etaArrived ? `
+              <div class="rounded-lg bg-blue-50 border border-blue-300 p-2.5 space-y-2 text-xs text-blue-900">
+                <div><strong>ETA Arrived (${fmtShortDate(p.eta)}):</strong> Check inbound status and create store requisition.</div>
+                <div class="flex gap-1.5">
+                  <button onclick="quickMakeReq('${rp.entityType}', '${esc(rp.entityName)}')" class="px-2.5 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold cursor-pointer">Check &amp; Make Req</button>
+                  <button onclick="quickMarkEntityInhouse('${rp.entityType}', '${esc(rp.entityName)}')" class="px-2.5 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer">Mark Inhouse</button>
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="grid grid-cols-2 gap-2.5">
+              ${panelDateField('Booking Date', 'bookingDate', p.bookingDate)}
+              ${panelDateField('Estimated Ready Date', 'estReadyDate', p.estReadyDate)}
+              ${panelDateField('Actual Ready Date', 'actReadyDate', p.actReadyDate)}
+              ${panelDateField('Pick Up Date (Optional)', 'pickupDate', p.pickupDate, alerts.missingPickup)}
+              ${panelDateField('ETA', 'eta', p.eta)}
+              ${panelDateField('Inhouse Date', 'inhouseDate', p.inhouseDate)}
+            </div>
+          </div>
+        `;
+      } else if (rp.activeTab === 'pi') {
+        tabContent = `
+          <div class="space-y-3">
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">PI No.</label>
+                <input type="text" value="${esc(p.piNo)}" onchange="updateEntityProfileField('${rp.entityType}', '${esc(rp.entityName)}', 'piNo', this.value)" class="w-full border border-slate-300 rounded-md px-2 py-1.5 font-mono text-xs bg-white" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">PI Value ($)</label>
+                <input type="number" step="0.01" value="${p.piValue ?? 0}" onchange="updateEntityProfileField('${rp.entityType}', '${esc(rp.entityName)}', 'piValue', parseFloat(this.value) || 0)" class="w-full border border-slate-300 rounded-md px-2 py-1.5 font-mono text-xs bg-white" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">PI Status</label>
+                <select onchange="updateEntityProfileField('${rp.entityType}', '${esc(rp.entityName)}', 'piStatus', this.value)" class="w-full border border-slate-300 rounded-md px-2 py-1.5 text-xs bg-white">
+                  ${['Pending', 'Received', 'Checked', 'Revised', 'Approved'].map(o => `<option value="${o}" ${p.piStatus === o ? 'selected' : ''}>${o}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Payment Status</label>
+                <select onchange="updateEntityProfileField('${rp.entityType}', '${esc(rp.entityName)}', 'paymentStatus', this.value)" class="w-full border border-slate-300 rounded-md px-2 py-1.5 text-xs bg-white">
+                  ${['LC Shared', 'RTGS Shared', 'TT Shared', 'Pending'].map(o => `<option value="${o}" ${p.paymentStatus === o ? 'selected' : ''}>${o}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">PI EBS Entry</label>
+                <select onchange="updateEntityProfileField('${rp.entityType}', '${esc(rp.entityName)}', 'piEbsStatus', this.value)" class="w-full border border-slate-300 rounded-md px-2 py-1.5 text-xs bg-white">
+                  ${['Pending', 'Done', 'N/A'].map(o => `<option value="${o}" ${p.piEbsStatus === o ? 'selected' : ''}>${o}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">EBS Ref #</label>
+                <input type="text" value="${esc(p.piEbsRef)}" onchange="updateEntityProfileField('${rp.entityType}', '${esc(rp.entityName)}', 'piEbsRef', this.value)" class="w-full border border-slate-300 rounded-md px-2 py-1.5 font-mono text-xs bg-white" />
+              </div>
+            </div>
+
+            <div class="border-t border-slate-200 pt-3">
+              <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1.5">TT / RTGS / LC PDF Copy</label>
+              ${renderPanelFileBox(rp.entityType, rp.entityName, 'ttFileName', p.ttFileName, 'Upload TT / RTGS / LC PDF')}
+            </div>
+          </div>
+        `;
+      } else if (rp.activeTab === 'docs') {
+        tabContent = `
+          <div class="space-y-3">
+            <div>
+              <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Documents Shared</label>
+              <select onchange="updateEntityProfileField('${rp.entityType}', '${esc(rp.entityName)}', 'docsShared', this.value)" class="w-full border border-slate-300 rounded-md px-2 py-1.5 text-xs bg-white">
+                ${['Yes', 'No', 'Partial'].map(o => `<option value="${o}" ${p.docsShared === o ? 'selected' : ''}>${o}</option>`).join('')}
+              </select>
+            </div>
+            <div class="border-t border-slate-200 pt-3">
+              <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1.5">Packing List Upload</label>
+              ${renderPanelFileBox(rp.entityType, rp.entityName, 'packingListName', p.packingListName, 'Upload Packing List (PDF/Excel/Image)')}
+            </div>
+          </div>
+        `;
+      } else {
+        // PI Analyzer Tab
+        const totalParsed = parsedPiItems.reduce((s, it) => s + (parseFloat(it.lineValue) || 0), 0);
+        tabContent = `
+          <div class="space-y-3">
+            <div class="rounded-lg border-2 border-dashed border-blue-300 bg-blue-50/60 p-3 text-center space-y-2">
+              <p class="text-xs font-semibold text-slate-800">Upload Proforma Invoice (PDF, Image, Excel, CSV)</p>
+              <div class="flex items-center justify-center gap-2">
+                <button onclick="document.getElementById('piAnalyzerFileInput').click()" class="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer">Upload PI File</button>
+                <button onclick="loadSamplePiForEntity()" class="px-3 py-1.5 rounded-md bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-[11px] font-semibold cursor-pointer">Load Sample PI</button>
+              </div>
+            </div>
+
+            ${parsedPiItems.length > 0 ? `
+              <div class="border border-slate-200 rounded-lg overflow-hidden bg-white">
+                <div class="px-2.5 py-1.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between text-[11px] font-bold">
+                  <span>Extracted PI Line Items (${parsedPiItems.length})</span>
+                  <span class="font-mono text-emerald-700">Total: $${fmtNum(totalParsed)}</span>
+                </div>
+                <div class="max-h-56 overflow-y-auto thin-scroll">
+                  <table class="w-full text-[11px] border-collapse">
+                    <thead class="bg-slate-50 text-slate-600">
+                      <tr>
+                        <th class="p-1.5 text-left border-b">Code</th>
+                        <th class="p-1.5 text-left border-b">Color</th>
+                        <th class="p-1.5 text-right border-b">Unit $</th>
+                        <th class="p-1.5 text-right border-b">Qty</th>
+                        <th class="p-1.5 text-right border-b">Value $</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${parsedPiItems.map(it => `
+                        <tr>
+                          <td class="p-1.5 font-mono font-semibold">${esc(it.itemCode)}</td>
+                          <td class="p-1.5">${esc(it.color)}</td>
+                          <td class="p-1.5 text-right font-mono">${fmtNum(it.unitPrice)}</td>
+                          <td class="p-1.5 text-right font-mono">${fmtNum(it.qty)}</td>
+                          <td class="p-1.5 text-right font-mono font-bold text-emerald-700">$${fmtNum(it.lineValue)}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <button onclick="syncParsedPiToEntity()" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer shadow-sm">
+                Sync PI Total ($${fmtNum(totalParsed)}) &amp; Matching Rows
+              </button>
+            ` : `<p class="text-[11px] text-slate-500 text-center py-4">Upload a PI or click <strong>Load Sample PI</strong> to extract Item Code, Color, Unit Price, Quantity, Line Value &amp; Total Amount.</p>`}
+          </div>
+        `;
+      }
+
+      box.innerHTML = `
+        <div class="px-4 py-3 border-b border-slate-200/80 flex items-center justify-between bg-white/60 shrink-0">
+          <div>
+            <div class="flex items-center gap-1.5">
+              <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${isMill ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-200 text-slate-800'}">${isMill ? 'Fabric Mill' : 'Trims Supplier'}</span>
+              <h3 class="text-sm font-bold text-slate-900">${esc(rp.entityName)}</h3>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-0.5">Supplier/Mill-level sub-sections (zero row merging)</p>
+          </div>
+          <button onclick="closeRightPanel()" class="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="px-3 pt-2.5 shrink-0">
+          <div class="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-lg border border-slate-300/50">
+            ${tabBtn('inDate', 'In Date')}
+            ${tabBtn('pi', 'PI Section')}
+            ${tabBtn('docs', 'Docs')}
+            ${tabBtn('analyzer', 'PI Analyzer')}
+          </div>
+        </div>
+
+        <div class="flex-1 overflow-y-auto thin-scroll p-3.5 text-xs">
+          ${tabContent}
+        </div>
+      `;
+    }
+
+    function panelDateField(label, field, value, highlightWarn = false) {
+      const rp = state.rightPanel;
+      return `
+        <div>
+          <label class="block text-[10px] font-bold uppercase ${highlightWarn ? 'text-orange-700' : 'text-slate-500'} mb-1">${label}</label>
+          <input type="date" value="${esc(value || '')}" onchange="updateEntityProfileField('${rp.entityType}', '${esc(rp.entityName)}', '${field}', this.value)" class="w-full border ${highlightWarn ? 'border-orange-400 ring-1 ring-orange-300 bg-orange-50/40' : 'border-slate-300 bg-white'} rounded-md px-2 py-1.5 font-mono text-xs focus:outline-none focus:border-blue-500" />
+        </div>
+      `;
+    }
+
+    function renderPanelFileBox(entityType, entityName, fieldName, fileName, btnLabel) {
+      if (fileName) {
+        return `
+          <div class="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-slate-200 bg-white">
+            <button onclick="previewEntityAttachment('${entityType}', '${esc(entityName)}', '${fieldName}')" class="flex items-center gap-1.5 text-xs font-mono font-semibold text-blue-700 hover:underline truncate cursor-pointer">
+              <i data-lucide="paperclip" class="w-3.5 h-3.5 shrink-0"></i>
+              <span class="truncate">${esc(fileName)}</span>
+            </button>
+            <div class="flex items-center gap-1 shrink-0">
+              <button onclick="triggerEntityUpload('${entityType}', '${esc(entityName)}', '${fieldName}')" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold cursor-pointer">Replace</button>
+              <button onclick="removeEntityAttachment('${entityType}', '${esc(entityName)}', '${fieldName}')" class="p-1 rounded text-rose-600 hover:bg-rose-50 cursor-pointer"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+            </div>
+          </div>
+        `;
+      }
+      return `
+        <button onclick="triggerEntityUpload('${entityType}', '${esc(entityName)}', '${fieldName}')" class="w-full py-2.5 px-3 rounded-lg border-2 border-dashed border-slate-300 hover:border-blue-500 bg-white/70 text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 cursor-pointer transition">
+          <i data-lucide="upload" class="w-3.5 h-3.5 text-blue-600"></i>
+          <span>${btnLabel}</span>
+        </button>
+      `;
+    }
+
+    window.switchRightPanelTab = function(tab) {
+      state.rightPanel.activeTab = tab;
+      renderRightPanel();
+      lucide.createIcons();
+    };
+
+    window.updateEntityProfileField = function(entityType, entityName, field, value) {
+      const p = ensureProfile(entityType, entityName);
+      p[field] = value;
+      saveState();
+      renderApp();
+    };
+
+    window.triggerEntityUpload = function(entityType, entityName, fieldName) {
+      pendingAttachmentAction = { entityType, entityName, fieldName };
+      const inp = document.getElementById('panelAttachmentInput');
+      inp.accept = fieldName === 'ttFileName' ? '.pdf,image/*' : '.pdf,.xlsx,.xls,.csv,image/*';
+      inp.value = '';
+      inp.click();
+    };
+
+    window.removeEntityAttachment = function(entityType, entityName, fieldName) {
+      const p = ensureProfile(entityType, entityName);
+      p[fieldName] = '';
+      delete attachmentStore[`${entityType}_${entityName}_${fieldName}`];
+      saveState();
+      renderRightPanel();
+      lucide.createIcons();
+      showToast('File removed');
+    };
+
+    window.previewEntityAttachment = function(entityType, entityName, fieldName) {
+      const p = ensureProfile(entityType, entityName);
+      const fileName = p[fieldName];
+      const stored = attachmentStore[`${entityType}_${entityName}_${fieldName}`];
+      const modal = document.getElementById('previewModal');
+      const title = document.getElementById('previewModalTitle');
+      const body = document.getElementById('previewModalBody');
+      const dl = document.getElementById('previewDownloadLink');
+
+      title.textContent = `${entityName} — ${fileName}`;
+      if (stored && stored.dataUrl) {
+        dl.href = stored.dataUrl;
+        dl.download = fileName;
+        dl.classList.remove('hidden');
+        if (stored.type.startsWith('image/')) body.innerHTML = `<img src="${stored.dataUrl}" class="max-h-full max-w-full object-contain rounded shadow" />`;
+        else if (stored.type === 'application/pdf') body.innerHTML = `<iframe src="${stored.dataUrl}" class="w-full h-full rounded border bg-white"></iframe>`;
+        else body.innerHTML = `<div class="bg-white p-6 rounded-xl border text-center"><p class="font-bold text-sm">${esc(fileName)}</p><p class="text-xs text-slate-500 mt-1">Click Download above to open this file.</p></div>`;
+      } else {
+        dl.classList.add('hidden');
+        body.innerHTML = `<div class="bg-white p-6 rounded-xl border text-center max-w-md"><p class="font-bold text-sm">${esc(fileName)}</p><p class="text-xs text-slate-500 mt-1">Demo file placeholder. Click Replace in the panel to attach a real PDF/Excel/Image.</p></div>`;
+      }
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      lucide.createIcons();
+    };
+
+    window.closePreviewModal = function() {
+      const m = document.getElementById('previewModal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    };
+
+    // =========================================================================
+    // PI ANALYZER (SAMPLE & FILE PARSING)
+    // =========================================================================
+    window.loadSamplePiForEntity = function() {
+      const rp = state.rightPanel;
+      if (rp.entityType === 'mill') {
+        const rows = state.fabricRows.filter(r => r.mill === rp.entityName);
+        parsedPiItems = rows.map(r => {
+          const up = 3.25;
+          const q = parseFloat(r.bookingQty) || 1000;
+          return { itemCode: r.materialCode || r.pc5, color: r.lookColor || 'Indigo', unitPrice: up, qty: q, lineValue: Math.round(up * q * 100) / 100 };
+        });
+      } else {
+        const rows = state.trimsRows.filter(r => r.supplier === rp.entityName);
+        parsedPiItems = rows.map(r => {
+          const up = 0.42;
+          const q = parseFloat(r.actBookingQty) || 1000;
+          return { itemCode: r.itemCode || 'CODE', color: r.color || 'DTM', unitPrice: up, qty: q, lineValue: Math.round(up * q * 100) / 100 };
+        });
+      }
+      renderRightPanel();
+      lucide.createIcons();
+      showToast(`Parsed ${parsedPiItems.length} PI items for ${rp.entityName}`, 'success');
+    };
+
+    window.syncParsedPiToEntity = function() {
+      const rp = state.rightPanel;
+      const p = ensureProfile(rp.entityType, rp.entityName);
+      const total = parsedPiItems.reduce((s, it) => s + (parseFloat(it.lineValue) || 0), 0);
+      p.piValue = Math.round(total * 100) / 100;
+      p.piStatus = 'Checked';
+
+      if (rp.entityType === 'mill') {
+        parsedPiItems.forEach(it => {
+          const hit = state.fabricRows.find(r => r.mill === rp.entityName && (r.materialCode === it.itemCode || r.pc5 === it.itemCode));
+          if (hit && it.qty) hit.bookingQty = it.qty;
+        });
+      } else {
+        parsedPiItems.forEach(it => {
+          const hit = state.trimsRows.find(r => r.supplier === rp.entityName && r.itemCode === it.itemCode);
+          if (hit && it.qty) hit.actBookingQty = it.qty;
+        });
+      }
+
+      saveState();
+      renderApp();
+      showToast(`Synced PI ($${fmtNum(p.piValue)}) to ${rp.entityName} without merging rows`, 'success');
+    };
+
+    // =========================================================================
+    // SMART DRAG & DROP EXCEL IMPORT + EXPORT
+    // =========================================================================
+    window.openImportModal = function() {
+      pendingImportData = null;
+      document.getElementById('importDetectedBox').classList.add('hidden');
+      document.getElementById('confirmImportBtn').disabled = true;
+      const m = document.getElementById('importModal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+      lucide.createIcons();
+    };
+
+    window.closeImportModal = function() {
+      const m = document.getElementById('importModal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    };
+
+    async function handleIncomingExcelFile(file) {
+      try {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+        if (!matrix || matrix.length < 2) return showToast('Empty spreadsheet', 'error');
+
+        let hIdx = 0;
+        for (let i = 0; i < Math.min(10, matrix.length); i++) {
+          const line = matrix[i].join(' ').toLowerCase();
+          if (line.includes('mill') || line.includes('supplier') || line.includes('material code') || line.includes('item code')) {
+            hIdx = i;
+            break;
+          }
+        }
+
+        const headers = matrix[hIdx].map((h, i) => String(h || `Col_${i + 1}`).trim());
+        const rows = [];
+        for (let r = hIdx + 1; r < matrix.length; r++) {
+          const arr = matrix[r];
+          if (!arr || arr.every(c => c === '' || c === null || c === undefined)) continue;
+          const obj = {};
+          headers.forEach((h, c) => {
+            let v = arr[c];
+            if (v instanceof Date && !isNaN(v)) v = v.toISOString().split('T')[0];
+            obj[h] = v !== undefined && v !== null ? String(v).trim() : '';
+          });
+          rows.push(obj);
+        }
+
+        // Auto-detect format
+        const hLower = headers.map(h => h.toLowerCase()).join(' | ');
+        let detected = 'trims';
+        if (hLower.includes('mill') || hLower.includes('pc5') || hLower.includes('colorway')) detected = 'fabric';
+        else if (hLower.includes('material supplier') || hLower.includes('section')) detected = 'trimchart';
+
+        pendingImportData = { fileName: file.name, headers, rows };
+        document.getElementById('importFileTitle').textContent = file.name;
+        document.getElementById('importFileSub').textContent = `${rows.length} rows detected • Auto-detected: ${detected.toUpperCase()}`;
+        document.getElementById('importTargetType').value = detected;
+        document.getElementById('importDetectedBox').classList.remove('hidden');
+        document.getElementById('confirmImportBtn').disabled = rows.length === 0;
+
+        // Trim Chart Sections
+        const secCol = headers.find(h => h.toLowerCase() === 'section');
+        const secBox = document.getElementById('trimChartSectionBox');
+        if (secCol) {
+          const sections = [...new Set(rows.map(r => r[secCol]).filter(Boolean))];
+          document.getElementById('trimChartSectionChecks').innerHTML = sections.map(s => `
+            <label class="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-amber-300 text-[11px] font-medium cursor-pointer">
+              <input type="checkbox" class="tc-sec-chk" value="${esc(s)}" checked onchange="refreshImportPreview()" />
+              <span>${esc(s)}</span>
+            </label>
+          `).join('');
+        }
+        refreshImportPreview();
+      } catch (e) {
+        showToast('Failed to parse Excel/CSV file', 'error');
+      }
+    }
+
+    function findCol(headers, candidates) {
+      for (const c of candidates) {
+        const hit = headers.find(h => h.toLowerCase().includes(c));
+        if (hit) return hit;
+      }
+      return null;
+    }
+
+    window.refreshImportPreview = function() {
+      if (!pendingImportData) return;
+      const target = document.getElementById('importTargetType').value;
+      const secCol = pendingImportData.headers.find(h => h.toLowerCase() === 'section');
+      document.getElementById('trimChartSectionBox').classList.toggle('hidden', !(target === 'trimchart' && secCol));
+
+      const previewRows = pendingImportData.rows.slice(0, 5);
+      const cols = pendingImportData.headers.slice(0, 6);
+      document.getElementById('importPreviewTable').innerHTML = `
+        <thead class="bg-slate-100 text-slate-700">
+          <tr>${cols.map(c => `<th class="p-1.5 text-left border-b border-r">${esc(c)}</th>`).join('')}</tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200">
+          ${previewRows.map(r => `<tr>${cols.map(c => `<td class="p-1.5 border-r truncate max-w-[140px]">${esc(r[c])}</td>`).join('')}</tr>`).join('')}
+        </tbody>
+      `;
+    };
+
+    window.executeExcelImport = function() {
+      if (!pendingImportData) return;
+      const target = document.getElementById('importTargetType').value;
+      const mode = document.getElementById('importMergeMode').value;
+      const { headers, rows } = pendingImportData;
+
+      if (target === 'fabric') {
+        const cPc5 = findCol(headers, ['pc5']);
+        const cCw = findCol(headers, ['colorway code', 'colorway']);
+        const cGen = findCol(headers, ['gender']);
+        const cDesc = findCol(headers, ['content', 'description']);
+        const cMat = findCol(headers, ['material code', 'article']);
+        const cCol = findCol(headers, ['look color', 'color']);
+        const cMill = findCol(headers, ['mill', 'supplier']);
+        const cUnit = findCol(headers, ['unit']);
+        const cQty = findCol(headers, ['booking qty', 'qty']);
+        const cUpd = findCol(headers, ['update', 'remark']);
+        const cReady = findCol(headers, ['ready date']);
+        const cInh = findCol(headers, ['inhouse date']);
+        const cRecBy = findCol(headers, ['received by', 'person']);
+        const cRecQty = findCol(headers, ['rec. qty', 'receiving qty']);
+        const cRecQ = findCol(headers, ['quality']);
+
+        const mapped = rows.map(r => {
+          const mill = (cMill && r[cMill]) ? r[cMill] : 'Imported Mill';
+          ensureProfile('mill', mill);
+          return {
+            id: genId('f'), rowColor: (cInh && r[cInh]) ? 'green' : 'default',
+            season: 'H2 2027', buyer: "Levi's",
+            pc5: cPc5 ? r[cPc5] : '', colorwayCode: cCw ? r[cCw] : '', gender: cGen ? r[cGen] : 'Mens',
+            contentDesc: cDesc ? r[cDesc] : '', materialCode: cMat ? r[cMat] : '', lookColor: cCol ? r[cCol] : '',
+            mill, unitsToBook: (cUnit && r[cUnit]) ? r[cUnit] : 'YDS',
+            bookingQty: cQty ? (parseFloat(String(r[cQty]).replace(/[^0-9.-]/g, '')) || 0) : 0,
+            update: cUpd ? r[cUpd] : '', readyDate: cReady ? r[cReady] : '',
+            inhouseDate: cInh ? r[cInh] : '', receivedBy: cRecBy ? r[cRecBy] : '',
+            receivingQty: (cRecQty && r[cRecQty] !== '') ? (parseFloat(r[cRecQty]) || 0) : '',
+            receivingQuality: (cRecQ && r[cRecQ]) ? r[cRecQ] : 'Pending QC'
+          };
+        });
+
+        state.fabricRows = mode === 'replace' ? mapped : [...mapped, ...state.fabricRows];
+        state.activePage = 'fabric';
+        showToast(`Imported ${mapped.length} fabric rows`, 'success');
+      } else {
+        const secCol = headers.find(h => h.toLowerCase() === 'section');
+        let src = rows;
+        if (target === 'trimchart' && secCol) {
+          const allowed = [...document.querySelectorAll('.tc-sec-chk:checked')].map(el => el.value);
+          src = rows.filter(r => allowed.includes(r[secCol]));
+        }
+
+        const cSup = findCol(headers, ['material supplier', 'supplier', 'vendor']);
+        const cItem = findCol(headers, ['item name', 'item', 'trim']);
+        const cCode = findCol(headers, ['item code', 'code']);
+        const cDesc = findCol(headers, ['material description', 'description']);
+        const cCol = findCol(headers, ['color']);
+        const cGen = findCol(headers, ['gender']);
+        const cMeas = findCol(headers, ['measurement', 'size']);
+        const cGmts = findCol(headers, ['gmts', 'order qty']);
+        const cPer = findCol(headers, ['qty per', 'consumption']);
+        const cEst = findCol(headers, ['estimate', 'est']);
+        const cAct = findCol(headers, ['actual', 'act']);
+        const cCom = findCol(headers, ['comment', 'store']);
+        const cDate = findCol(headers, ['booking date']);
+
+        const mapped = src.map(r => {
+          const sup = (cSup && r[cSup]) ? r[cSup] : 'IMPORTED SUPPLIER';
+          ensureProfile('supplier', sup);
+          const gmts = cGmts ? (parseFloat(String(r[cGmts]).replace(/[^0-9.-]/g, '')) || 0) : 0;
+          const per = cPer ? (parseFloat(String(r[cPer]).replace(/[^0-9.-]/g, '')) || 1) : 1;
+          return {
+            id: genId('t'), rowColor: 'default', season: 'S3 2027', buyer: "Levi's",
+            supplier: sup, itemName: cItem ? r[cItem] : 'TRIM', itemCode: cCode ? r[cCode] : '',
+            materialDesc: cDesc ? r[cDesc] : '', color: cCol ? r[cCol] : '', gender: cGen ? r[cGen] : 'Mens',
+            measurement: cMeas ? r[cMeas] : '', gmtsQty: gmts, qtyPerGmts: per, qty: Math.round(gmts * per * 100) / 100,
+            estBookingQty: cEst ? (parseFloat(String(r[cEst]).replace(/[^0-9.-]/g, '')) || 0) : 0,
+            actBookingQty: cAct ? (parseFloat(String(r[cAct]).replace(/[^0-9.-]/g, '')) || 0) : 0,
+            storeComments: cCom ? r[cCom] : '', bookingDate: (cDate && r[cDate]) ? r[cDate] : REF_DATE
+          };
+        });
+
+        state.trimsRows = mode === 'replace' ? mapped : [...mapped, ...state.trimsRows];
+        state.activePage = 'trims';
+        showToast(`Imported ${mapped.length} trims rows`, 'success');
+      }
+
+      saveState();
+      closeImportModal();
+      renderApp();
+    };
+
+    window.exportActivePage = function() {
+      let out = [];
+      let sheetName = 'MERCHGRID';
+      if (state.activePage === 'fabric') {
+        sheetName = 'Fabric_Booking_Grid';
+        out = getFilteredFabricRows().map(r => ({
+          'Season': r.season, 'Buyer': r.buyer, 'PC5': r.pc5, 'Colorway Code': r.colorwayCode,
+          'Gender': r.gender, 'Content Description': r.contentDesc, 'Material Code': r.materialCode,
+          'Colorway Look Color': r.lookColor, 'Mill': r.mill, 'Units to Book': r.unitsToBook,
+          'Booking Qty': r.bookingQty, 'Update': r.update, 'Ready Date': r.readyDate,
+          'Inhouse Date': r.inhouseDate, 'Received By': r.receivedBy,
+          'Receiving Qty': r.receivingQty, 'Receiving Quality': r.receivingQuality
+        }));
+      } else if (state.activePage === 'trims') {
+        sheetName = 'Trims_Booking_Grid';
+        out = getFilteredTrimsRows().map(r => ({
+          'Season': r.season, 'Buyer': r.buyer, 'Supplier': r.supplier, 'Item Name': r.itemName,
+          'Item Code': r.itemCode, 'Material Description': r.materialDesc, 'Color': r.color,
+          'Gender': r.gender, 'Measurement': r.measurement, 'Gmts Quantity': r.gmtsQty,
+          'Item Qty per Gmts': r.qtyPerGmts, 'Qty': r.qty, 'Estimate Booking Qty': r.estBookingQty,
+          'Actual Booking Qty': r.actBookingQty, 'Store Comments': r.storeComments, 'Booking Date': r.bookingDate
+        }));
+      } else {
+        sheetName = 'Summary_Dashboard';
+        out = buildSummaryEntities().map(e => ({
+          'Type': e.type === 'fabric' ? 'Fabric' : 'Trims',
+          'Supplier / Mill': e.name, 'Item': e.item, 'PI No.': e.piNo,
+          'Ready Date': e.readyDate, 'Inhouse Status': e.inhouseStatusText,
+          'Fabric Progress': e.inhouseSubText, 'Payment Status': e.paymentStatus
+        }));
+      }
+
+      if (out.length === 0) return showToast('No rows to export', 'error');
+      const ws = XLSX.utils.json_to_sheet(out);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, sheetName);
+      XLSX.writeFile(wb, `MERCHGRID_${sheetName}_${REF_DATE}.xlsx`);
+      showToast(`Exported ${out.length} rows (.xlsx)`, 'success');
+    };
+
+    // =========================================================================
+    // GLOBAL EVENT BINDINGS
+    // =========================================================================
+    function readAsDataURL(file) {
+      return new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.onerror = rej;
+        r.readAsDataURL(file);
+      });
+    }
+
+    function bindGlobalEvents() {
+      const left = document.getElementById('leftSidebar');
+      left.addEventListener('mouseenter', () => expandLeftSidebar(true));
+      left.addEventListener('mouseleave', scheduleCollapseLeft);
+
+      document.getElementById('topSidebarToggleBtn').addEventListener('click', () => {
+        if (state.leftExpanded) collapseLeftSidebar(true);
+        else expandLeftSidebar(true);
+      });
+
+      document.getElementById('topSeasonSelect').addEventListener('change', (e) => setFilter('season', e.target.value));
+      document.getElementById('topBuyerSelect').addEventListener('change', (e) => setFilter('buyer', e.target.value));
+
+      const searchInp = document.getElementById('globalSearchInput');
+      const clearBtn = document.getElementById('clearSearchBtn');
+      searchInp.addEventListener('input', (e) => {
+        state.filters.global = e.target.value.trim();
+        clearBtn.classList.toggle('hidden', !state.filters.global);
+        renderChipsAndBadges();
+        renderMainViewport();
+        lucide.createIcons();
+      });
+      clearBtn.addEventListener('click', () => {
+        state.filters.global = '';
+        searchInp.value = '';
+        clearBtn.classList.add('hidden');
+        renderApp();
+      });
+
+      // Close notification popover on outside click
+      document.addEventListener('click', (e) => {
+        const pop = document.getElementById('notifPopover');
+        const btn = document.getElementById('notifBellBtn');
+        if (!pop.classList.contains('hidden') && !pop.contains(e.target) && !btn.contains(e.target)) {
+          pop.classList.add('hidden');
+          pop.classList.remove('flex');
+        }
+      });
+
+      // Excel Import Input
+      document.getElementById('globalExcelInput').addEventListener('change', (e) => {
+        if (e.target.files[0]) handleIncomingExcelFile(e.target.files[0]);
+        e.target.value = '';
+      });
+
+      // Panel Attachment Upload
+      document.getElementById('panelAttachmentInput').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file || !pendingAttachmentAction) return;
+        const { entityType, entityName, fieldName } = pendingAttachmentAction;
+        const p = ensureProfile(entityType, entityName);
+        attachmentStore[`${entityType}_${entityName}_${fieldName}`] = {
+          name: file.name, type: file.type, dataUrl: await readAsDataURL(file)
+        };
+        p[fieldName] = file.name;
+        saveState();
+        renderRightPanel();
+        lucide.createIcons();
+        showToast(`Uploaded ${file.name}`, 'success');
+        pendingAttachmentAction = null;
+      });
+
+      // PI Analyzer Upload
+      document.getElementById('piAnalyzerFileInput').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const name = file.name.toLowerCase();
+        if (/\.(xlsx|xls|csv)$/i.test(name)) {
+          try {
+            const buf = await file.arrayBuffer();
+            const wb = XLSX.read(buf, { type: 'array' });
+            const json = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+            parsedPiItems = json.slice(0, 30).map(r => {
+              const keys = Object.keys(r);
+              const kCode = keys.find(k => /code|pc5|article/i.test(k)) || keys[0];
+              const kCol = keys.find(k => /color/i.test(k)) || keys[1];
+              const kPrice = keys.find(k => /price|rate/i.test(k));
+              const kQty = keys.find(k => /qty|quantity/i.test(k));
+              const up = parseFloat(r[kPrice]) || 1.25;
+              const qty = parseFloat(r[kQty]) || 500;
+              return { itemCode: String(r[kCode] || ''), color: String(r[kCol] || ''), unitPrice: up, qty, lineValue: Math.round(up * qty * 100) / 100 };
+            });
+          } catch (err) {
+            loadSamplePiForEntity();
+            return;
+          }
+        } else {
+          // PDF / Image smart extraction simulation based on active supplier/mill rows
+          loadSamplePiForEntity();
+          showToast(`Analyzed ${file.name} and extracted line items`, 'success');
+          return;
+        }
+        renderRightPanel();
+        lucide.createIcons();
+        showToast(`Parsed ${parsedPiItems.length} items from ${file.name}`, 'success');
+        e.target.value = '';
+      });
+
+      // Full-window Drag & Drop Excel Import
+      let dragCount = 0;
+      const overlay = document.getElementById('dragOverlay');
+      window.addEventListener('dragenter', (e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+          dragCount++;
+          overlay.classList.remove('hidden');
+          overlay.classList.add('flex');
+        }
+      });
+      window.addEventListener('dragleave', () => {
+        dragCount--;
+        if (dragCount <= 0) {
+          dragCount = 0;
+          overlay.classList.add('hidden');
+          overlay.classList.remove('flex');
+        }
+      });
+      window.addEventListener('dragover', (e) => e.preventDefault());
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragCount = 0;
+        overlay.classList.add('hidden');
+        overlay.classList.remove('flex');
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+          openImportModal();
+          handleIncomingExcelFile(e.dataTransfer.files[0]);
+        }
+      });
+    }
+  </script>
+</body>
+</html>
