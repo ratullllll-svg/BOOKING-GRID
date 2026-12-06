@@ -123,16 +123,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   ];
 
   return (
-    <header className="h-[52px] liquid-glass rounded-[20px] px-3.5 flex items-center justify-between gap-3 shrink-0 z-30">
+    <header className="h-[52px] liquid-glass rounded-[20px] px-3 flex items-center justify-between gap-2 xl:gap-3 shrink-0 z-30">
       {/* Left: Sidebar Toggle, Brand, 3-Page Liquid Segmented Switcher */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
           onClick={onToggleLeftSidebar}
           aria-label="Toggle Filter Sidebar"
           aria-expanded={leftExpanded}
           title="Toggle Filter Sidebar"
-          className="relative w-8 h-8 rounded-full flex items-center justify-center text-slate-700 mac-btn-glass cursor-pointer"
+          className="relative w-8 h-8 rounded-full flex items-center justify-center text-slate-700 mac-btn-glass cursor-pointer shrink-0"
         >
           <PanelLeft className="w-4 h-4" />
           {activeFilterCount > 0 && (
@@ -142,18 +142,18 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </button>
 
-        <div className="flex items-center gap-2 pr-1 shrink-0">
+        <div className="flex items-center gap-2 pr-0.5 shrink-0">
           <span className="w-7 h-7 rounded-[10px] bg-gradient-to-b from-slate-800 to-slate-950 text-white font-mono text-[11px] font-bold flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_10px_rgba(15,23,42,0.22)]">
             M
           </span>
-          <span className="text-[13px] font-bold tracking-[-0.02em] text-slate-900 whitespace-nowrap hidden sm:inline">
+          <span className="text-[13px] font-bold tracking-[-0.02em] text-slate-900 whitespace-nowrap hidden lg:inline">
             MERCHGRID
           </span>
         </div>
 
         <nav
           aria-label="Primary Workspace Views"
-          className="flex items-center liquid-glass-track p-1 rounded-full text-[11px] font-semibold"
+          className="flex items-center liquid-glass-track p-1 rounded-full text-[11px] font-semibold shrink-0"
         >
           {navItems.map((item) => {
             const active = activePage === item.id;
@@ -162,7 +162,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSwitchPage(item.id)}
-                className={`relative px-3 py-1 rounded-full cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-200 ${
+                className={`relative px-2.5 xl:px-3 py-1 rounded-full cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-200 ${
                   active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -174,7 +174,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                   />
                 )}
                 {item.icon}
-                <span>{item.label}</span>
+                {item.id === 'summary' ? (
+                  <span>
+                    Summary<span className="hidden 2xl:inline"> Dashboard</span>
+                  </span>
+                ) : (
+                  <span>{item.label}</span>
+                )}
               </button>
             );
           })}
@@ -182,12 +188,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* Center: Season, Buyer & Global Search */}
-      <div className="flex items-center gap-1.5 flex-1 max-w-xl justify-center min-w-0">
+      <div className="flex items-center gap-1.5 flex-1 max-w-xl min-w-0 py-0.5">
         <select
           aria-label="Filter by Season"
           value={seasons.includes(selectedSeason) ? selectedSeason : 'ALL'}
           onChange={(e) => onSeasonChange(e.target.value)}
-          className="h-[32px] px-3 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden xl:block cursor-pointer shrink-0"
+          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden xl:block cursor-pointer shrink-0"
         >
           <option value="ALL">All Seasons</option>
           {seasons.map((s) => (
@@ -201,7 +207,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           aria-label="Filter by Buyer"
           value={buyers.includes(selectedBuyer) ? selectedBuyer : 'ALL'}
           onChange={(e) => onBuyerChange(e.target.value)}
-          className="h-[32px] px-3 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden xl:block cursor-pointer shrink-0"
+          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden xl:block cursor-pointer shrink-0"
         >
           <option value="ALL">All Buyers</option>
           {buyers.map((b) => (
@@ -211,7 +217,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           ))}
         </select>
 
-        <div className="relative flex-1 min-w-[140px]">
+        <div className="relative flex-1 min-w-[64px]">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
@@ -219,7 +225,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             value={globalSearch}
             onChange={(e) => onGlobalSearchChange(e.target.value)}
             placeholder="Search mill, supplier, code, color, receiver..."
-            className="w-full h-[32px] pl-8 pr-8 text-xs rounded-full mac-input"
+            className="w-full h-[32px] pl-8 pr-7 text-xs rounded-full mac-input"
           />
           {globalSearch && (
             <button
@@ -368,7 +374,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onQuickAddRow}
-            className="h-[32px] px-3 rounded-full mac-btn-dark text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            className="h-[32px] px-2.5 xl:px-3 rounded-full mac-btn-dark text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Row</span>
@@ -378,24 +384,28 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onOpenImportModal}
-          className="h-[32px] px-3 rounded-full mac-btn-glass text-slate-700 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          className="h-[32px] px-2.5 xl:px-3 rounded-full mac-btn-glass text-slate-700 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
         >
           <Upload className="w-3.5 h-3.5 text-[#0071e3]" />
-          <span className="hidden md:inline">Import Excel</span>
+          <span className="hidden md:inline">
+            Import<span className="hidden 2xl:inline"> Excel</span>
+          </span>
         </button>
 
         <button
           type="button"
           onClick={onExportActivePage}
-          className="h-[32px] px-3 rounded-full mac-btn-emerald text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          className="h-[32px] px-2.5 xl:px-3 rounded-full mac-btn-emerald text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
         >
           <Download className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Export .xlsx</span>
+          <span className="hidden md:inline">
+            Export<span className="hidden 2xl:inline"> .xlsx</span>
+          </span>
         </button>
 
         {/* Firebase Cloud Auth & Sync Pill */}
         {userEmail ? (
-          <div className="flex items-center gap-1 liquid-glass-track p-0.5 rounded-full">
+          <div className="flex items-center gap-1 liquid-glass-track p-0.5 rounded-full shrink-0">
             <button
               type="button"
               disabled={cloudBusy}
@@ -404,7 +414,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               className="h-[28px] px-2.5 rounded-full mac-btn-primary disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Cloud className="w-3.5 h-3.5" />
-              <span>{cloudBusy ? 'Syncing…' : 'Sync Cloud'}</span>
+              <span>{cloudBusy ? 'Syncing…' : 'Sync'}</span>
+              <span className="hidden 2xl:inline">{cloudBusy ? '' : 'Cloud'}</span>
             </button>
             <button
               type="button"
@@ -422,10 +433,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             disabled={cloudBusy}
             onClick={onSignInCloud}
             title="Sign in with Google to sync workspace with Firebase Firestore"
-            className="h-[32px] px-3 rounded-full mac-btn-primary disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            className="h-[32px] px-2.5 xl:px-3 rounded-full mac-btn-primary disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
             <LogIn className="w-3.5 h-3.5" />
-            <span>Cloud Sign In</span>
+            <span>
+              <span className="hidden 2xl:inline">Cloud </span>Sign In
+            </span>
           </button>
         )}
       </div>
