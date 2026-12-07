@@ -322,7 +322,8 @@ tr.row-selected td:first-child {
 .cell-input {
   width: 100%;
   height: 100%;
-  padding: 0 7px;
+  box-sizing: border-box;
+  padding: 0 8px;
   background: transparent;
   border: 1.5px solid transparent;
   border-radius: 6px;

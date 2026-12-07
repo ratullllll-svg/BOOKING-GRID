@@ -100,11 +100,34 @@ function loadInitialWorkspace(): PersistedWorkspace {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.trimsRows) && Array.isArray(parsed.fabricRows)) {
+        const normalizedFabricRows: FabricRow[] = (parsed.fabricRows as FabricRow[]).map((r) => {
+          const rawUnit = String(r.unitsToBook ?? '').trim();
+          const unitIsNum =
+            rawUnit !== '' &&
+            !/[a-zA-Z]/.test(rawUnit) &&
+            !Number.isNaN(parseFloat(rawUnit.replace(/[^0-9.-]/g, '')));
+          const recoveredQty =
+            (!r.bookingQty || Number(r.bookingQty) === 0) && unitIsNum
+              ? parseFloat(rawUnit.replace(/[^0-9.-]/g, '')) || 0
+              : Number(r.bookingQty) || 0;
+          return {
+            ...r,
+            pc5: String(r.pc5 ?? '').trim(),
+            colorwayCode: String(r.colorwayCode ?? '').trim(),
+            gender: String(r.gender ?? '').trim(),
+            contentDesc: String(r.contentDesc ?? '').trim(),
+            materialCode: String(r.materialCode ?? '').trim(),
+            lookColor: String(r.lookColor ?? '').trim(),
+            mill: String(r.mill ?? '').trim(),
+            unitsToBook: unitIsNum ? 'YDS' : rawUnit || 'YDS',
+            bookingQty: recoveredQty,
+          };
+        });
         return {
           activePage: parsed.activePage || 'fabric',
           trimsRows: parsed.trimsRows,
           supplierProfiles: parsed.supplierProfiles || {},
-          fabricRows: parsed.fabricRows,
+          fabricRows: normalizedFabricRows,
           millProfiles: parsed.millProfiles || {},
           fabricBulk: { ...defaultBulk, ...(parsed.fabricBulk || {}) },
         };
