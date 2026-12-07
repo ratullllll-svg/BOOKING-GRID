@@ -409,14 +409,23 @@ export function mapImportedFabricRows(
   rows: Record<string, string>[]
 ): FabricRow[] {
   const cPc5 = findHeaderColumn(headers, ['pc5']);
-  const cCw = findHeaderColumn(headers, ['colorway code', 'colorway']);
+  const cCw = findHeaderColumn(headers, ['colorway code', 'colorway', 'pc9']);
   const cGen = findHeaderColumn(headers, ['gender']);
   const cDesc = findHeaderColumn(headers, ['content', 'description']);
   const cMat = findHeaderColumn(headers, ['material code', 'article']);
   const cCol = findHeaderColumn(headers, ['look color', 'color']);
   const cMill = findHeaderColumn(headers, ['mill', 'supplier']);
-  const cUnit = findHeaderColumn(headers, ['unit']);
-  const cQty = findHeaderColumn(headers, ['booking qty', 'qty']);
+  const cUnit = findHeaderColumn(headers, ['unit', 'uom']);
+  const cQty = findHeaderColumn(headers, [
+    'booking qty',
+    'booking quantity',
+    'order qty',
+    'req qty',
+    'total qty',
+    'yardage',
+    'yards',
+    'qty',
+  ]);
   const cUpd = findHeaderColumn(headers, ['update', 'remark']);
   const cReady = findHeaderColumn(headers, ['ready date']);
   const cInh = findHeaderColumn(headers, ['inhouse date']);
@@ -432,29 +441,49 @@ export function mapImportedFabricRows(
     'Reject',
   ];
 
+  const cleanStr = (val: unknown): string => String(val ?? '').trim();
+
   return rows.map((r) => {
-    const mill = cMill && r[cMill] ? r[cMill] : 'Imported Mill';
-    const rawQ = cRecQ && r[cRecQ] ? (r[cRecQ] as ReceivingQuality) : 'Pending QC';
+    const mill = cMill && cleanStr(r[cMill]) ? cleanStr(r[cMill]) : 'Imported Mill';
+    const rawQ = cRecQ && cleanStr(r[cRecQ]) ? (cleanStr(r[cRecQ]) as ReceivingQuality) : 'Pending QC';
     const receivingQuality = validQualities.includes(rawQ) ? rawQ : 'Pending QC';
+
+    const rawUnitVal = cUnit ? cleanStr(r[cUnit]) : '';
+    const unitIsNumericOnly =
+      rawUnitVal !== '' && !/[a-zA-Z]/.test(rawUnitVal) && !Number.isNaN(parseFloat(rawUnitVal.replace(/[^0-9.-]/g, '')));
+
+    const parsedQtyFromQtyCol = cQty
+      ? parseFloat(String(r[cQty]).replace(/[^0-9.-]/g, '')) || 0
+      : 0;
+    const parsedQtyFromUnitCol = unitIsNumericOnly
+      ? parseFloat(rawUnitVal.replace(/[^0-9.-]/g, '')) || 0
+      : 0;
+
+    const bookingQty = parsedQtyFromQtyCol > 0 ? parsedQtyFromQtyCol : parsedQtyFromUnitCol;
+    const unitsToBook = !unitIsNumericOnly && rawUnitVal ? rawUnitVal : 'YDS';
+
     return {
       id: genId('f'),
-      rowColor: cInh && r[cInh] ? 'green' : 'default',
+      rowColor: cInh && cleanStr(r[cInh]) ? 'green' : 'default',
       season: 'H2 2027',
       buyer: "Levi's",
-      pc5: cPc5 ? r[cPc5] : '',
-      colorwayCode: cCw ? r[cCw] : '',
-      gender: cGen ? r[cGen] : 'Mens',
-      contentDesc: cDesc ? r[cDesc] : '',
-      materialCode: cMat ? r[cMat] : '',
-      lookColor: cCol ? r[cCol] : '',
+      pc5: cPc5 ? cleanStr(r[cPc5]) : '',
+      colorwayCode: cCw ? cleanStr(r[cCw]) : '',
+      gender: cGen && cleanStr(r[cGen]) ? cleanStr(r[cGen]) : 'Mens',
+      contentDesc: cDesc ? cleanStr(r[cDesc]) : '',
+      materialCode: cMat ? cleanStr(r[cMat]) : '',
+      lookColor: cCol ? cleanStr(r[cCol]) : '',
       mill,
-      unitsToBook: cUnit && r[cUnit] ? r[cUnit] : 'YDS',
-      bookingQty: cQty ? parseFloat(String(r[cQty]).replace(/[^0-9.-]/g, '')) || 0 : 0,
-      update: cUpd ? r[cUpd] : '',
-      readyDate: cReady ? r[cReady] : '',
-      inhouseDate: cInh ? r[cInh] : '',
-      receivedBy: cRecBy ? r[cRecBy] : '',
-      receivingQty: cRecQty && r[cRecQty] !== '' ? parseFloat(r[cRecQty]) || 0 : '',
+      unitsToBook,
+      bookingQty,
+      update: cUpd ? cleanStr(r[cUpd]) : '',
+      readyDate: cReady ? cleanStr(r[cReady]) : '',
+      inhouseDate: cInh ? cleanStr(r[cInh]) : '',
+      receivedBy: cRecBy ? cleanStr(r[cRecBy]) : '',
+      receivingQty:
+        cRecQty && cleanStr(r[cRecQty]) !== ''
+          ? parseFloat(String(r[cRecQty]).replace(/[^0-9.-]/g, '')) || 0
+          : '',
       receivingQuality,
     };
   });
@@ -485,8 +514,10 @@ export function mapImportedTrimsRows(
   const cCom = findHeaderColumn(headers, ['comment', 'store']);
   const cDate = findHeaderColumn(headers, ['booking date']);
 
+  const cleanStr = (val: unknown): string => String(val ?? '').trim();
+
   return src.map((r) => {
-    const sup = cSup && r[cSup] ? r[cSup] : 'IMPORTED SUPPLIER';
+    const sup = cSup && cleanStr(r[cSup]) ? cleanStr(r[cSup]) : 'IMPORTED SUPPLIER';
     const gmts = cGmts ? parseFloat(String(r[cGmts]).replace(/[^0-9.-]/g, '')) || 0 : 0;
     const per = cPer ? parseFloat(String(r[cPer]).replace(/[^0-9.-]/g, '')) || 1 : 1;
     return {
@@ -495,19 +526,19 @@ export function mapImportedTrimsRows(
       season: 'S3 2027',
       buyer: "Levi's",
       supplier: sup,
-      itemName: cItem ? r[cItem] : 'TRIM',
-      itemCode: cCode ? r[cCode] : '',
-      materialDesc: cDesc ? r[cDesc] : '',
-      color: cCol ? r[cCol] : '',
-      gender: cGen ? r[cGen] : 'Mens',
-      measurement: cMeas ? r[cMeas] : '',
+      itemName: cItem && cleanStr(r[cItem]) ? cleanStr(r[cItem]) : 'TRIM',
+      itemCode: cCode ? cleanStr(r[cCode]) : '',
+      materialDesc: cDesc ? cleanStr(r[cDesc]) : '',
+      color: cCol ? cleanStr(r[cCol]) : '',
+      gender: cGen && cleanStr(r[cGen]) ? cleanStr(r[cGen]) : 'Mens',
+      measurement: cMeas ? cleanStr(r[cMeas]) : '',
       gmtsQty: gmts,
       qtyPerGmts: per,
       qty: calculateTrimsQty(gmts, per),
       estBookingQty: cEst ? parseFloat(String(r[cEst]).replace(/[^0-9.-]/g, '')) || 0 : 0,
       actBookingQty: cAct ? parseFloat(String(r[cAct]).replace(/[^0-9.-]/g, '')) || 0 : 0,
-      storeComments: cCom ? r[cCom] : '',
-      bookingDate: cDate && r[cDate] ? r[cDate] : REF_DATE,
+      storeComments: cCom ? cleanStr(r[cCom]) : '',
+      bookingDate: cDate && cleanStr(r[cDate]) ? cleanStr(r[cDate]) : REF_DATE,
     };
   });
 }

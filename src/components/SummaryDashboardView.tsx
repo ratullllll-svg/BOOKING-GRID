@@ -190,7 +190,7 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
                   <th>Type</th>
                   <th>Supplier / Mill</th>
                   <th>Item</th>
-                  <th className="min-w-[128px]">PI No.</th>
+                  <th className="min-w-[164px]">PI No.</th>
                   <th>Ready Date</th>
                   <th>Inhouse Status</th>
                   <th className="min-w-[140px]">Payment Status</th>
@@ -227,11 +227,15 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
                         <input
                           type="text"
                           aria-label={`PI number for ${e.name}`}
+                          title={e.piNo}
+                          style={{
+                            minWidth: `${Math.min(Math.max(String(e.piNo ?? '').length + 4, 16), 36)}ch`,
+                          }}
                           value={e.piNo}
                           onChange={(ev) =>
                             onUpdateProfileField(e.entityType, e.name, 'piNo', ev.target.value)
                           }
-                          className="w-full h-full px-2 py-1 bg-transparent font-mono text-[11px] focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          className="w-full h-full px-2.5 py-1 bg-transparent font-mono text-[11px] focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                         />
                       </td>
                       <td className="font-mono text-right tabular-nums">

@@ -89,6 +89,16 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
     />
   );
 
+  const autoCellWidth = (
+    val: string | number | undefined | null,
+    minChars: number = 10,
+    maxChars: number = 48
+  ): React.CSSProperties => {
+    const str = String(val ?? '').trim();
+    const ch = Math.min(Math.max(str.length + 4, minChars), maxChars);
+    return { minWidth: `${ch}ch` };
+  };
+
   const renderRow = (r: TrimsRow) => {
     const rowCls =
       r.rowColor === 'green' ? 'row-green' : r.rowColor === 'red' ? 'row-red' : 'row-default';
@@ -117,6 +127,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
             <input
               type="text"
               aria-label={`Supplier for ${rowTag}`}
+              title={r.supplier}
+              style={autoCellWidth(r.supplier, 14)}
               className="cell-input font-semibold"
               value={r.supplier}
               onChange={(e) => onUpdateCell(r.id, 'supplier', e.target.value)}
@@ -136,6 +148,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           <input
             type="text"
             aria-label={`Item name for ${rowTag}`}
+            title={r.itemName}
+            style={autoCellWidth(r.itemName, 14)}
             className="cell-input"
             value={r.itemName}
             onChange={(e) => onUpdateCell(r.id, 'itemName', e.target.value)}
@@ -145,6 +159,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           <input
             type="text"
             aria-label={`Item code for ${rowTag}`}
+            title={r.itemCode}
+            style={autoCellWidth(r.itemCode, 13)}
             className="cell-input font-mono text-[11px]"
             value={r.itemCode}
             onChange={(e) => onUpdateCell(r.id, 'itemCode', e.target.value)}
@@ -154,6 +170,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           <input
             type="text"
             aria-label={`Material description for ${rowTag}`}
+            title={r.materialDesc}
+            style={autoCellWidth(r.materialDesc, 22, 48)}
             className="cell-input"
             value={r.materialDesc}
             onChange={(e) => onUpdateCell(r.id, 'materialDesc', e.target.value)}
@@ -163,6 +181,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           <input
             type="text"
             aria-label={`Color for ${rowTag}`}
+            title={r.color}
+            style={autoCellWidth(r.color, 13)}
             className="cell-input"
             value={r.color}
             onChange={(e) => onUpdateCell(r.id, 'color', e.target.value)}
@@ -172,6 +192,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           <input
             type="text"
             aria-label={`Gender for ${rowTag}`}
+            title={r.gender}
+            style={autoCellWidth(r.gender, 10)}
             className="cell-input"
             value={r.gender}
             onChange={(e) => onUpdateCell(r.id, 'gender', e.target.value)}
@@ -181,6 +203,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           <input
             type="text"
             aria-label={`Measurement for ${rowTag}`}
+            title={r.measurement}
+            style={autoCellWidth(r.measurement, 11)}
             className="cell-input"
             value={r.measurement}
             onChange={(e) => onUpdateCell(r.id, 'measurement', e.target.value)}
@@ -191,6 +215,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
             type="number"
             step="any"
             aria-label={`Garments quantity for ${rowTag}`}
+            title={String(r.gmtsQty ?? '')}
+            style={autoCellWidth(r.gmtsQty, 10)}
             className="cell-input text-right font-mono tabular-nums"
             value={r.gmtsQty}
             onChange={(e) => onUpdateCell(r.id, 'gmtsQty', parseFloat(e.target.value) || 0)}
@@ -201,6 +227,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
             type="number"
             step="any"
             aria-label={`Qty per garment for ${rowTag}`}
+            title={String(r.qtyPerGmts ?? '')}
+            style={autoCellWidth(r.qtyPerGmts, 9)}
             className="cell-input text-right font-mono tabular-nums"
             value={r.qtyPerGmts}
             onChange={(e) => onUpdateCell(r.id, 'qtyPerGmts', parseFloat(e.target.value) || 0)}
@@ -211,6 +239,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
             type="number"
             step="any"
             aria-label={`Calculated quantity for ${rowTag}`}
+            title={String(r.qty ?? '')}
+            style={autoCellWidth(r.qty, 10)}
             className="cell-input text-right font-mono font-semibold tabular-nums"
             value={r.qty}
             onChange={(e) => onUpdateCell(r.id, 'qty', parseFloat(e.target.value) || 0)}
@@ -221,6 +251,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
             type="number"
             step="any"
             aria-label={`Estimated booking qty for ${rowTag}`}
+            title={String(r.estBookingQty ?? '')}
+            style={autoCellWidth(r.estBookingQty, 10)}
             className="cell-input text-right font-mono tabular-nums"
             value={r.estBookingQty}
             onChange={(e) => onUpdateCell(r.id, 'estBookingQty', parseFloat(e.target.value) || 0)}
@@ -231,6 +263,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
             type="number"
             step="any"
             aria-label={`Actual booking qty for ${rowTag}`}
+            title={String(r.actBookingQty ?? '')}
+            style={autoCellWidth(r.actBookingQty, 10)}
             className="cell-input text-right font-mono font-semibold tabular-nums"
             value={r.actBookingQty}
             onChange={(e) => onUpdateCell(r.id, 'actBookingQty', parseFloat(e.target.value) || 0)}
@@ -240,6 +274,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           <input
             type="text"
             aria-label={`Store comments for ${rowTag}`}
+            title={r.storeComments}
+            style={autoCellWidth(r.storeComments, 16, 40)}
             className="cell-input"
             value={r.storeComments}
             onChange={(e) => onUpdateCell(r.id, 'storeComments', e.target.value)}
@@ -249,7 +285,8 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           <input
             type="date"
             aria-label={`Booking date for ${rowTag}`}
-            className="cell-input"
+            title={r.bookingDate}
+            className="cell-input min-w-[124px]"
             value={r.bookingDate}
             onChange={(e) => onUpdateCell(r.id, 'bookingDate', e.target.value)}
           />
@@ -349,30 +386,46 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
         <table className="border-collapse w-max min-w-full text-xs">
           <thead className="sticky-thead">
             <tr className="bg-slate-100/90 backdrop-blur-md text-[11px] font-semibold text-slate-700 border-b border-slate-300/80">
-              <th className="border-r border-slate-200 px-1.5 py-2 text-center w-[38px]">Flag</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[126px]">Supplier</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[114px]">Item Name</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[94px]">Item Code</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[192px]">
+              <th className="border-r border-slate-200 px-1.5 py-2 text-center min-w-[38px]">
+                Flag
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[140px]">
+                Supplier
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[130px]">
+                Item Name
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[124px]">
+                Item Code
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[230px]">
                 Material Description
               </th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[108px]">Color</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[72px]">Gender</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[86px]">
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[124px]">Color</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[96px]">Gender</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[106px]">
                 Measurement
               </th>
-              <th className="border-r border-slate-200 px-2 py-2 text-right w-[84px]">Gmts Qty</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-right w-[74px]">Qty/Gmts</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-right w-[80px]">Qty</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-right w-[86px]">Est. Book</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-right w-[86px]">Act. Book</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[144px]">
+              <th className="border-r border-slate-200 px-2 py-2 text-right min-w-[98px]">
+                Gmts Qty
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-right min-w-[88px]">
+                Qty/Gmts
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-right min-w-[98px]">Qty</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-right min-w-[102px]">
+                Est. Book
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-right min-w-[102px]">
+                Act. Book
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[164px]">
                 Store Comments
               </th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[110px]">
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[126px]">
                 Booking Date
               </th>
-              <th className="px-1.5 py-2 text-center w-[38px]" aria-label="Actions" />
+              <th className="px-1.5 py-2 text-center min-w-[38px]" aria-label="Actions" />
             </tr>
             {showColFilters && (
               <tr className="bg-slate-50 border-b border-slate-300">

@@ -136,6 +136,16 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
     />
   );
 
+  const autoCellWidth = (
+    val: string | number | undefined | null,
+    minChars: number = 10,
+    maxChars: number = 48
+  ): React.CSSProperties => {
+    const str = String(val ?? '').trim();
+    const ch = Math.min(Math.max(str.length + 4, minChars), maxChars);
+    return { minWidth: `${ch}ch` };
+  };
+
   const renderRow = (r: FabricRow) => {
     const isSelected = selectedSet.has(r.id);
     const isInhouse = Boolean(r.inhouseDate);
@@ -161,7 +171,7 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
       if (diff < 0) {
         varianceNode = (
           <span
-            className="text-[10px] font-mono font-bold text-rose-700 bg-rose-100 px-1 rounded ml-0.5 tabular-nums"
+            className="text-[10px] font-mono font-bold text-rose-700 bg-rose-100 px-1 rounded ml-0.5 tabular-nums shrink-0"
             title={`Short by ${Math.abs(diff)}`}
           >
             {diff}
@@ -170,7 +180,7 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
       } else if (diff > 0) {
         varianceNode = (
           <span
-            className="text-[10px] font-mono font-bold text-blue-700 bg-blue-100 px-1 rounded ml-0.5 tabular-nums"
+            className="text-[10px] font-mono font-bold text-blue-700 bg-blue-100 px-1 rounded ml-0.5 tabular-nums shrink-0"
             title={`Excess by +${diff}`}
           >
             +{diff}
@@ -205,6 +215,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="text"
             aria-label={`PC5 for ${rowTag}`}
+            title={r.pc5}
+            style={autoCellWidth(r.pc5, 12)}
             className="cell-input font-mono text-[11px]"
             value={r.pc5}
             onChange={(e) => onUpdateCell(r.id, 'pc5', e.target.value)}
@@ -214,6 +226,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="text"
             aria-label={`Colorway code for ${rowTag}`}
+            title={r.colorwayCode}
+            style={autoCellWidth(r.colorwayCode, 14)}
             className="cell-input font-mono text-[11px]"
             value={r.colorwayCode}
             onChange={(e) => onUpdateCell(r.id, 'colorwayCode', e.target.value)}
@@ -223,6 +237,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="text"
             aria-label={`Gender for ${rowTag}`}
+            title={r.gender}
+            style={autoCellWidth(r.gender, 10)}
             className="cell-input"
             value={r.gender}
             onChange={(e) => onUpdateCell(r.id, 'gender', e.target.value)}
@@ -232,6 +248,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="text"
             aria-label={`Content description for ${rowTag}`}
+            title={r.contentDesc}
+            style={autoCellWidth(r.contentDesc, 26, 52)}
             className="cell-input"
             value={r.contentDesc}
             onChange={(e) => onUpdateCell(r.id, 'contentDesc', e.target.value)}
@@ -241,6 +259,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="text"
             aria-label={`Material code for ${rowTag}`}
+            title={r.materialCode}
+            style={autoCellWidth(r.materialCode, 14)}
             className="cell-input font-mono font-semibold text-[11px]"
             value={r.materialCode}
             onChange={(e) => onUpdateCell(r.id, 'materialCode', e.target.value)}
@@ -250,6 +270,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="text"
             aria-label={`Colorway look for ${rowTag}`}
+            title={r.lookColor}
+            style={autoCellWidth(r.lookColor, 16)}
             className="cell-input"
             value={r.lookColor}
             onChange={(e) => onUpdateCell(r.id, 'lookColor', e.target.value)}
@@ -260,6 +282,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
             <input
               type="text"
               aria-label={`Mill for ${rowTag}`}
+              title={r.mill}
+              style={autoCellWidth(r.mill, 12)}
               className="cell-input font-semibold"
               value={r.mill}
               onChange={(e) => onUpdateCell(r.id, 'mill', e.target.value)}
@@ -280,6 +304,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="text"
             aria-label={`Units for ${rowTag}`}
+            title={r.unitsToBook}
+            style={autoCellWidth(r.unitsToBook, 7)}
             className="cell-input text-center font-mono text-[11px]"
             value={r.unitsToBook}
             onChange={(e) => onUpdateCell(r.id, 'unitsToBook', e.target.value)}
@@ -290,6 +316,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
             type="number"
             step="any"
             aria-label={`Booking quantity for ${rowTag}`}
+            title={String(r.bookingQty ?? '')}
+            style={autoCellWidth(r.bookingQty, 11)}
             className="cell-input text-right font-mono font-semibold tabular-nums"
             value={r.bookingQty}
             onChange={(e) => onUpdateCell(r.id, 'bookingQty', parseFloat(e.target.value) || 0)}
@@ -299,6 +327,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="text"
             aria-label={`Update remark for ${rowTag}`}
+            title={r.update}
+            style={autoCellWidth(r.update, 16, 40)}
             className="cell-input"
             value={r.update}
             onChange={(e) => onUpdateCell(r.id, 'update', e.target.value)}
@@ -308,7 +338,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="date"
             aria-label={`Ready date for ${rowTag}`}
-            className="cell-input"
+            title={r.readyDate}
+            className="cell-input min-w-[124px]"
             value={r.readyDate}
             onChange={(e) => onUpdateCell(r.id, 'readyDate', e.target.value)}
           />
@@ -336,7 +367,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="date"
             aria-label={`Inhouse date for ${rowTag}`}
-            className="cell-input font-semibold"
+            title={r.inhouseDate}
+            className="cell-input font-semibold min-w-[124px]"
             value={r.inhouseDate}
             onChange={(e) => onUpdateCell(r.id, 'inhouseDate', e.target.value)}
           />
@@ -347,6 +379,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <input
             type="text"
             aria-label={`Received by for ${rowTag}`}
+            title={r.receivedBy}
+            style={autoCellWidth(r.receivedBy, 12)}
             className="cell-input font-medium"
             value={r.receivedBy}
             placeholder="Person..."
@@ -361,6 +395,8 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
               type="number"
               step="any"
               aria-label={`Receiving quantity for ${rowTag}`}
+              title={String(r.receivingQty ?? '')}
+              style={autoCellWidth(r.receivingQty, 10)}
               className="cell-input text-right font-mono font-semibold tabular-nums px-1"
               value={r.receivingQty}
               placeholder="0"
@@ -384,7 +420,7 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
             onChange={(e) =>
               onUpdateCell(r.id, 'receivingQuality', e.target.value as ReceivingQuality)
             }
-            className={`w-full h-[24px] rounded-full border text-[10px] font-bold px-2 cursor-pointer focus:outline-none transition-colors ${getQualityClass(
+            className={`w-full min-w-[110px] h-[24px] rounded-full border text-[10px] font-bold px-2 cursor-pointer focus:outline-none transition-colors ${getQualityClass(
               qVal
             )}`}
           >
@@ -648,47 +684,55 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
                   className="rounded text-blue-600 cursor-pointer"
                 />
               </th>
-              <th className="border-r border-slate-200 px-1.5 py-2 text-center w-[38px]">Flag</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[96px]">PC5</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[78px]">Colorway</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[72px]">Gender</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[225px]">
+              <th className="border-r border-slate-200 px-1.5 py-2 text-center min-w-[38px]">
+                Flag
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[112px]">PC5</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[132px]">
+                Colorway
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[96px]">Gender</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[270px]">
                 Content Description
               </th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[112px]">
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[132px]">
                 Material Code
               </th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[132px]">
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[148px]">
                 Colorway Look
               </th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[98px]">Mill</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-center w-[62px]">Units</th>
-              <th className="border-r border-slate-200 px-2 py-2 text-right w-[88px]">
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[118px]">Mill</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-center min-w-[68px]">
+                Units
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-right min-w-[104px]">
                 Booking Qty
               </th>
-              <th className="border-r border-slate-200 px-2 py-2 text-left w-[134px]">Update</th>
-              <th className="border-r border-slate-300 px-2 py-2 text-left w-[110px]">
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[160px]">
+                Update
+              </th>
+              <th className="border-r border-slate-300 px-2 py-2 text-left min-w-[126px]">
                 Ready Date
               </th>
               <th
-                className="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-2 text-center w-[72px]"
+                className="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-2 text-center min-w-[74px]"
                 title="1-click auto-fill Inhouse Date, Person, Qty & Quality"
               >
                 Inhouse
               </th>
-              <th className="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-2 text-left w-[114px]">
+              <th className="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-2 text-left min-w-[126px]">
                 Inhouse Date
               </th>
-              <th className="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-2 text-left w-[104px]">
+              <th className="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-2 text-left min-w-[116px]">
                 Received By
               </th>
-              <th className="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-2 text-right w-[108px]">
+              <th className="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-2 text-right min-w-[118px]">
                 Rec. Qty
               </th>
-              <th className="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-2 text-left w-[112px]">
+              <th className="bg-emerald-50 text-emerald-900 border-r border-emerald-200 px-2 py-2 text-left min-w-[120px]">
                 Rec. Quality
               </th>
-              <th className="px-1.5 py-2 text-center w-[38px]" aria-label="Actions" />
+              <th className="px-1.5 py-2 text-center min-w-[38px]" aria-label="Actions" />
             </tr>
             {showColFilters && (
               <tr className="bg-slate-50 border-b border-slate-300">
