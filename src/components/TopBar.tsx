@@ -5,15 +5,15 @@ import {
   Cloud,
   Download,
   FlaskConical,
+  History,
   Layers,
   LayoutDashboard,
-  LogIn,
-  LogOut,
   PanelLeft,
   Plus,
   Scissors,
   Search,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import type { AlertItem, EntityType, PageId, RightPanelTab } from '../types';
@@ -49,10 +49,10 @@ interface TopBarProps {
   onQuickAddRow: () => void;
   onOpenImportModal: () => void;
   onExportActivePage: () => void;
-  userEmail: string | null;
+  ownerName: string;
+  historyCount: number;
   cloudBusy: boolean;
-  onSignInCloud: () => void;
-  onSignOutCloud: () => void;
+  onOpenNameModal: () => void;
   onManualSyncCloud: () => void;
 }
 
@@ -83,10 +83,10 @@ export const TopBar: React.FC<TopBarProps> = memo(({
   onQuickAddRow,
   onOpenImportModal,
   onExportActivePage,
-  userEmail,
+  ownerName,
+  historyCount,
   cloudBusy,
-  onSignInCloud,
-  onSignOutCloud,
+  onOpenNameModal,
   onManualSyncCloud,
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -136,6 +136,12 @@ export const TopBar: React.FC<TopBarProps> = memo(({
       shortLabel: 'Test Reports',
       icon: <FlaskConical className="w-3.5 h-3.5" />,
     },
+    {
+      id: 'history',
+      label: 'History',
+      shortLabel: 'History',
+      icon: <History className="w-3.5 h-3.5" />,
+    },
   ];
 
   return (
@@ -162,7 +168,7 @@ export const TopBar: React.FC<TopBarProps> = memo(({
           <span className="w-7 h-7 rounded-[10px] bg-gradient-to-b from-slate-800 to-slate-950 text-white font-mono text-[11px] font-bold flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_10px_rgba(15,23,42,0.22)]">
             M
           </span>
-          <span className="text-[13px] font-bold tracking-[-0.02em] text-slate-900 whitespace-nowrap hidden lg:inline">
+          <span className="text-[13px] font-bold tracking-[-0.02em] text-slate-900 whitespace-nowrap hidden xl:inline">
             MERCHGRID
           </span>
         </div>
@@ -177,6 +183,7 @@ export const TopBar: React.FC<TopBarProps> = memo(({
               <button
                 key={item.id}
                 type="button"
+                title={item.label}
                 onClick={() => onSwitchPage(item.id)}
                 className={`relative px-2.5 xl:px-3 py-1 rounded-full cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-200 ${
                   active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
@@ -189,8 +196,12 @@ export const TopBar: React.FC<TopBarProps> = memo(({
                   />
                 )}
                 {item.icon}
-                <span className="2xl:hidden">{item.shortLabel}</span>
-                <span className="hidden 2xl:inline">{item.label}</span>
+                <span>{item.shortLabel}</span>
+                {item.id === 'history' && historyCount > 0 && (
+                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                    {historyCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -198,12 +209,12 @@ export const TopBar: React.FC<TopBarProps> = memo(({
       </div>
 
       {/* Center: Season, Buyer, Sampling & Global Search */}
-      <div className="flex items-center gap-1.5 flex-1 max-w-2xl min-w-0 py-0.5">
+      <div className="flex items-center gap-1.5 flex-1 max-w-2xl min-w-0 py-0.5 overflow-hidden">
         <select
           aria-label="Filter by Season"
           value={seasons.includes(selectedSeason) ? selectedSeason : 'ALL'}
           onChange={(e) => onSeasonChange(e.target.value)}
-          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden xl:block cursor-pointer shrink-0"
+          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden 2xl:block cursor-pointer shrink-0 max-w-[115px]"
         >
           <option value="ALL">All Seasons</option>
           {seasons.map((s) => (
@@ -217,7 +228,7 @@ export const TopBar: React.FC<TopBarProps> = memo(({
           aria-label="Filter by Buyer"
           value={buyers.includes(selectedBuyer) ? selectedBuyer : 'ALL'}
           onChange={(e) => onBuyerChange(e.target.value)}
-          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden xl:block cursor-pointer shrink-0"
+          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden 2xl:block cursor-pointer shrink-0 max-w-[110px]"
         >
           <option value="ALL">All Buyers</option>
           {buyers.map((b) => (
@@ -231,7 +242,7 @@ export const TopBar: React.FC<TopBarProps> = memo(({
           aria-label="Filter by Sampling"
           value={samplings.includes(selectedSampling) ? selectedSampling : 'ALL'}
           onChange={(e) => onSamplingChange(e.target.value)}
-          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden xl:block cursor-pointer shrink-0"
+          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden 2xl:block cursor-pointer shrink-0 max-w-[120px]"
         >
           <option value="ALL">All Samplings</option>
           {samplings.map((sm) => (
@@ -384,7 +395,7 @@ export const TopBar: React.FC<TopBarProps> = memo(({
           )}
         </div>
 
-        {activePage !== 'summary' && (
+        {activePage !== 'summary' && activePage !== 'history' && (
           <button
             type="button"
             onClick={onQuickAddRow}
@@ -398,63 +409,53 @@ export const TopBar: React.FC<TopBarProps> = memo(({
         <button
           type="button"
           onClick={onOpenImportModal}
+          title="Import Excel"
           className="h-[32px] px-2.5 xl:px-3 rounded-full mac-btn-glass text-slate-700 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
         >
           <Upload className="w-3.5 h-3.5 text-[#0071e3]" />
-          <span className="hidden md:inline">
-            Import<span className="hidden 2xl:inline"> Excel</span>
-          </span>
+          <span className="hidden md:inline">Import</span>
         </button>
 
         <button
           type="button"
           onClick={onExportActivePage}
+          title="Export .xlsx"
           className="h-[32px] px-2.5 xl:px-3 rounded-full mac-btn-emerald text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
         >
           <Download className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">
-            Export<span className="hidden 2xl:inline"> .xlsx</span>
-          </span>
+          <span className="hidden md:inline">Export</span>
         </button>
 
-        {/* Firebase Cloud Auth & Sync Pill */}
-        {userEmail ? (
-          <div className="flex items-center gap-1 liquid-glass-track p-0.5 rounded-full shrink-0">
-            <button
-              type="button"
-              disabled={cloudBusy}
-              onClick={onManualSyncCloud}
-              title={`Signed in as ${userEmail} — Click to sync full workspace to Firestore`}
-              className="h-[28px] px-2.5 rounded-full mac-btn-primary disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Cloud className="w-3.5 h-3.5" />
-              <span>{cloudBusy ? 'Syncing…' : 'Sync'}</span>
-              <span className="hidden 2xl:inline">{cloudBusy ? '' : 'Cloud'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onSignOutCloud}
-              aria-label={`Sign out (${userEmail})`}
-              title={`Sign out (${userEmail})`}
-              className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 hover:text-rose-600 hover:bg-white/80 cursor-pointer transition-colors"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ) : (
+        {/* Named Cloud Drive Identity & Sync Controls (Zero Gmail Required) */}
+        <div className="flex items-center gap-1 liquid-glass-track p-0.5 rounded-full shrink-0">
+          <button
+            type="button"
+            onClick={onOpenNameModal}
+            title={
+              ownerName
+                ? `Active Cloud Drive: ${ownerName} — Click to switch Name or Drive`
+                : 'Enter your Name to open your personal Cloud Drive'
+            }
+            className="h-[28px] px-2.5 rounded-full mac-btn-glass text-[11px] font-semibold text-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap max-w-[130px]"
+          >
+            <UserCheck className="w-3.5 h-3.5 text-[#0071e3] shrink-0" />
+            <span className="truncate">{ownerName || 'Enter Name'}</span>
+          </button>
           <button
             type="button"
             disabled={cloudBusy}
-            onClick={onSignInCloud}
-            title="Sign in with Google to sync workspace with Firebase Firestore"
-            className="h-[32px] px-2.5 xl:px-3 rounded-full mac-btn-primary disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            onClick={ownerName ? onManualSyncCloud : onOpenNameModal}
+            title={
+              ownerName
+                ? `Sync ${ownerName}'s Cloud Drive with server`
+                : 'Enter your Name to connect Cloud Drive'
+            }
+            className="h-[28px] px-2.5 rounded-full mac-btn-primary disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
-            <LogIn className="w-3.5 h-3.5" />
-            <span>
-              <span className="hidden 2xl:inline">Cloud </span>Sign In
-            </span>
+            <Cloud className="w-3.5 h-3.5" />
+            <span>{cloudBusy ? 'Syncing…' : ownerName ? 'Sync' : 'Drive'}</span>
           </button>
-        )}
+        </div>
       </div>
     </header>
   );

@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildDemoData } from '../data/demoData';
 import type { FabricRow, TestReportRow, TrimsRow } from '../types';
-import { mergeWorkspaceState, sanitizePersistedWorkspace } from './workspaceSync';
+import {
+  makeNamedDriveId,
+  mergeHistoryEvents,
+  mergeWorkspaceState,
+  sanitizePersistedWorkspace,
+  upsertCoalescedHistoryEvent,
+} from './workspaceSync';
 
 function makeFabric(id: string, overrides: Partial<FabricRow> = {}): FabricRow {
   return {
@@ -117,6 +123,18 @@ test('sanitizePersistedWorkspace recovers valid rows even when localStorage has 
       fabric: ['deleted-f-1', null],
       trims: ['t-deleted'],
     },
+    historyEvents: [
+      null,
+      {
+        id: 'hist-1',
+        actorName: 'Rahat',
+        section: 'Fabric',
+        action: 'Edited',
+        target: 'AKJ-DM-1250',
+        details: 'Update changed',
+        timestampIso: '2026-12-26T10:00:00.000Z',
+      },
+    ],
   };
 
   const result = sanitizePersistedWorkspace(corruptedRaw, buildDemoData, 'Rahat');
@@ -140,6 +158,8 @@ test('sanitizePersistedWorkspace recovers valid rows even when localStorage has 
   assert.deepEqual(result.testReportExtraCols.Orbico, []);
   assert.deepEqual(result.deletedIds.fabric, ['deleted-f-1']);
   assert.deepEqual(result.deletedIds.trims, ['t-deleted']);
+  assert.equal(result.historyEvents.length, 1);
+  assert.equal(result.historyEvents[0].actorName, 'Rahat');
   assert.equal(result.hasUserChanges, true);
 });
 
@@ -279,3 +299,114 @@ test('mergeWorkspaceState adopts cloud snapshot cleanly on a brand-new device wi
   );
   assert.deepEqual(merged.fabricIdsToUpload, []);
 });
+
+test('makeNamedDriveId creates deterministic safe Firestore drive IDs from user names', () => {
+  assert.equal(makeNamedDriveId('Rahat'), 'drive_rahat');
+  assert.equal(makeNamedDriveId('  Md. Rahat Hasan! '), 'drive_md_rahat_hasan');
+  assert.equal(makeNamedDriveId('   '), 'drive_default');
+});
+
+test('upsertCoalescedHistoryEvent collapses rapid edits on the same cell within 4s while preserving original beforeValue', () => {
+  const r1 = upsertCoalescedHistoryEvent(
+    [],
+    {
+      id: 'h-1',
+      timestampIso: '2026-12-26T10:00:00.000Z',
+      nowMs: 1000,
+      actorName: 'Rahat',
+      section: 'Fabric',
+      action: 'Edited',
+      target: 'AKJ-DM-1250',
+      fieldLabel: 'Update',
+      beforeValue: 'Bulk Looming',
+      afterValue: 'Ready',
+      coalesceKey: 'fabric:f-1:update',
+    },
+    null
+  );
+
+  assert.equal(r1.events.length, 1);
+  assert.equal(r1.writtenEvent.details, 'Update: "Bulk Looming" → "Ready"');
+
+  const r2 = upsertCoalescedHistoryEvent(
+    r1.events,
+    {
+      id: 'h-2',
+      timestampIso: '2026-12-26T10:00:02.000Z',
+      nowMs: 3000,
+      actorName: 'Rahat',
+      section: 'Fabric',
+      action: 'Edited',
+      target: 'AKJ-DM-1250',
+      fieldLabel: 'Update',
+      beforeValue: 'Ready',
+      afterValue: 'Ready Now',
+      coalesceKey: 'fabric:f-1:update',
+    },
+    r1.nextCoalesce
+  );
+
+  assert.equal(r2.events.length, 1);
+  assert.equal(r2.writtenEvent.id, 'h-1');
+  assert.equal(r2.writtenEvent.details, 'Update: "Bulk Looming" → "Ready Now"');
+
+  // After 4s window passes, a distinct entry is created
+  const r3 = upsertCoalescedHistoryEvent(
+    r2.events,
+    {
+      id: 'h-3',
+      timestampIso: '2026-12-26T10:00:10.000Z',
+      nowMs: 10000,
+      actorName: 'Rahat',
+      section: 'Fabric',
+      action: 'Edited',
+      target: 'AKJ-DM-1250',
+      fieldLabel: 'Update',
+      beforeValue: 'Ready Now',
+      afterValue: 'Shipped',
+      coalesceKey: 'fabric:f-1:update',
+    },
+    r2.nextCoalesce
+  );
+
+  assert.equal(r3.events.length, 2);
+  assert.equal(r3.events[0].id, 'h-3');
+});
+
+test('mergeHistoryEvents unions local and cloud audit logs sorted newest-first without duplicates', () => {
+  const localOnly = {
+    id: 'h-local',
+    timestampIso: '2026-12-26T10:05:00.000Z',
+    actorName: 'Rahat',
+    section: 'Fabric' as const,
+    action: 'Added' as const,
+    target: 'AKJ-NEW',
+    details: 'Added row under Akij',
+  };
+  const shared = {
+    id: 'h-shared',
+    timestampIso: '2026-12-26T10:01:00.000Z',
+    actorName: 'Rahat',
+    section: 'Trims' as const,
+    action: 'Edited' as const,
+    target: 'AD BD',
+    details: 'PI checked',
+  };
+  const cloudOnly = {
+    id: 'h-cloud',
+    timestampIso: '2026-12-26T10:03:00.000Z',
+    actorName: 'Rahat',
+    section: 'Summary' as const,
+    action: 'Inhouse' as const,
+    target: 'Anhui',
+    details: 'Marked Inhouse',
+  };
+
+  const res = mergeHistoryEvents([localOnly, shared], [shared, cloudOnly]);
+  assert.deepEqual(
+    res.merged.map((e) => e.id),
+    ['h-local', 'h-cloud', 'h-shared']
+  );
+  assert.deepEqual(res.idsToUpload, ['h-local']);
+});
+

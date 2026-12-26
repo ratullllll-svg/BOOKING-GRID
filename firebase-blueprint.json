@@ -15,7 +15,7 @@
         "activePage": {
           "type": "string",
           "description": "Currently active merchandising page view.",
-          "enum": ["fabric", "trims", "summary", "testReports"],
+          "enum": ["fabric", "trims", "summary", "testReports", "history"],
           "maxLength": 16
         },
         "bulkDate": {
@@ -602,6 +602,129 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "NamedDrive": {
+      "title": "NamedDrive",
+      "description": "Name-keyed merchandising Cloud Drive workspace requiring no Gmail login.",
+      "type": "object",
+      "properties": {
+        "driveId": {
+          "type": "string",
+          "description": "Normalized workspace drive identifier derived from the user's name.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "User display name shown on open and recorded on change history.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "activePage": {
+          "type": "string",
+          "enum": ["fabric", "trims", "summary", "testReports", "history"],
+          "maxLength": 16
+        },
+        "bulkDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "bulkPersonName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "bulkAutoQty": {
+          "type": "boolean"
+        },
+        "bulkCustomQty": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "bulkQuality": {
+          "type": "string",
+          "enum": ["Pass / OK", "Pending QC", "Minor Issue", "Hold", "Reject"],
+          "maxLength": 32
+        },
+        "bulkAutoFillOnCheck": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "driveId",
+        "ownerName",
+        "activePage",
+        "bulkDate",
+        "bulkPersonName",
+        "bulkAutoQty",
+        "bulkCustomQty",
+        "bulkQuality",
+        "bulkAutoFillOnCheck",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HistoryEvent": {
+      "title": "HistoryEvent",
+      "description": "Immutable change-history audit log entry tracking who changed what and when.",
+      "type": "object",
+      "properties": {
+        "driveId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "section": {
+          "type": "string",
+          "enum": ["Fabric", "Trims", "Summary", "Test Reports", "Import", "Cloud Sync", "Workspace"],
+          "maxLength": 32
+        },
+        "action": {
+          "type": "string",
+          "enum": ["Added", "Edited", "Deleted", "Inhouse", "Imported", "Synced", "Bulk Edit", "Restored"],
+          "maxLength": 32
+        },
+        "target": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "timestampIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "driveId",
+        "actorName",
+        "section",
+        "action",
+        "target",
+        "details",
+        "timestampIso",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -624,6 +747,30 @@
     "/workspaces/{workspaceId}/testReports/{reportId}": {
       "schema": { "$ref": "#/entities/TestReportRow" },
       "description": "Garment and fabric lab test reports for Levi's, Orbico, and Liverpool."
+    },
+    "/drives/{driveId}": {
+      "schema": { "$ref": "#/entities/NamedDrive" },
+      "description": "Name-keyed merchandising Cloud Drive workspace storing data without Gmail login."
+    },
+    "/drives/{driveId}/fabricRows/{rowId}": {
+      "schema": { "$ref": "#/entities/FabricRow" },
+      "description": "Fabric mill booking rows stored in a named Cloud Drive."
+    },
+    "/drives/{driveId}/trimsRows/{rowId}": {
+      "schema": { "$ref": "#/entities/TrimsRow" },
+      "description": "Trims supplier booking rows stored in a named Cloud Drive."
+    },
+    "/drives/{driveId}/entityProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/EntityProfile" },
+      "description": "Supplier and mill profiles stored in a named Cloud Drive."
+    },
+    "/drives/{driveId}/testReports/{reportId}": {
+      "schema": { "$ref": "#/entities/TestReportRow" },
+      "description": "Garment and fabric lab test reports stored in a named Cloud Drive."
+    },
+    "/drives/{driveId}/history/{eventId}": {
+      "schema": { "$ref": "#/entities/HistoryEvent" },
+      "description": "Append-only change history log recording all workspace edits, additions, deletions, and syncs."
     }
   }
 }

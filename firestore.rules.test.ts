@@ -393,3 +393,16 @@ test('Workspace get allows first-time owner lookup when document does not exist 
   assert.equal(evaluateGetWorkspace(owner, 'uid_owner', { ownerId: 'uid_attacker' }), 'PERMISSION_DENIED');
 });
 
+test('NamedDrive and HistoryEvent rules enforce no-list enumeration, Master Gate, and append-only history', () => {
+  assert.ok(rulesText.includes('match /drives/{driveId}'));
+  assert.ok(rulesText.includes('allow list: if false;'));
+  assert.ok(rulesText.includes('function isDriveParentPresent(driveId)'));
+  assert.ok(rulesText.includes('function isValidNamedDrive(data, driveId)'));
+  assert.ok(rulesText.includes('function isValidDriveHistoryEvent(data, driveId)'));
+  assert.ok(rulesText.includes('match /history/{eventId}'));
+  assert.ok(rulesText.includes('allow update: if false;'));
+  assert.ok((blueprint.entities.NamedDrive.required as string[]).includes('ownerName'));
+  assert.ok((blueprint.entities.HistoryEvent.required as string[]).includes('actorName'));
+});
+
+

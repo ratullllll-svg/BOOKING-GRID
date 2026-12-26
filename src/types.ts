@@ -1,4 +1,32 @@
-export type PageId = 'trims' | 'fabric' | 'summary' | 'testReports';
+export type PageId = 'trims' | 'fabric' | 'summary' | 'testReports' | 'history';
+export type HistorySection =
+  | 'Fabric'
+  | 'Trims'
+  | 'Summary'
+  | 'Test Reports'
+  | 'Import'
+  | 'Cloud Sync'
+  | 'Workspace';
+export type HistoryAction =
+  | 'Added'
+  | 'Edited'
+  | 'Deleted'
+  | 'Inhouse'
+  | 'Imported'
+  | 'Synced'
+  | 'Bulk Edit'
+  | 'Restored';
+
+export interface HistoryEvent {
+  id: string;
+  timestampIso: string;
+  actorName: string;
+  section: HistorySection;
+  action: HistoryAction;
+  target: string;
+  details: string;
+}
+
 export type RowColor = 'default' | 'green' | 'red';
 export type EntityType = 'supplier' | 'mill';
 export type TrimsViewMode = 'supplier_cat' | 'supplier' | 'buyer_season_sampling' | 'flat';

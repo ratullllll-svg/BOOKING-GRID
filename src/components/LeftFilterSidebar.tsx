@@ -73,6 +73,7 @@ const PAGE_LABELS: Record<PageId, string> = {
   fabric: 'Fabric Mill Booking Grid',
   summary: 'Summary Dashboard',
   testReports: 'Lab Test Reports',
+  history: 'Change History',
 };
 
 export const LeftFilterSidebar: React.FC<LeftFilterSidebarProps> = memo(({

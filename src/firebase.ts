@@ -1,12 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
+import { getAuth } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -31,6 +24,9 @@ import type {
   EntityType,
   FabricBulkSettings,
   FabricRow,
+  HistoryAction,
+  HistoryEvent,
+  HistorySection,
   PageId,
   TestReportRow,
   TrimsRow,
@@ -39,7 +35,6 @@ import type {
 const app = initializeApp(firebaseConfig);
 export const db = getFirestoreInstance();
 export const auth = getAuth(app);
-const googleProvider = new GoogleAuthProvider();
 
 import { getFirestore } from 'firebase/firestore';
 function getFirestoreInstance() {
@@ -189,6 +184,12 @@ export const BLUEPRINT_CONSTRAINTS = {
     dateMax: 24,
     remarksMax: 300,
   },
+  DRIVE_HISTORY: {
+    actorNameMax: 80,
+    targetMax: 160,
+    detailsMax: 400,
+    timestampIsoMax: 40,
+  },
 } as const;
 
 function clampStr(val: unknown, maxLen: number): string {
@@ -246,17 +247,7 @@ export function makeProfileDocId(entityType: EntityType, entityName: string): st
   return sanitizeDocId(`${entityType}__${entityName}`);
 }
 
-// 4. Authentication Helpers (Google Popup Sign-In)
-export { onAuthStateChanged, type User };
-
-export async function signInWithGooglePopup(): Promise<User> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
-}
-
-export async function signOutFromFirebase(): Promise<void> {
-  await signOut(auth);
-}
+// 4. Named Cloud Drive Sync (No Gmail Auth Required)
 
 // 5. Cloud Workspace Reading & Targeted Sync Operations
 export interface CloudWorkspaceSnapshot {
@@ -485,7 +476,9 @@ export async function ensureAndSyncWorkspaceHeader(
 ): Promise<void> {
   const wsPath = `workspaces/${uid}`;
   const wsRef = doc(db, 'workspaces', uid);
-  const safePage: PageId = ['fabric', 'trims', 'summary', 'testReports'].includes(activePage)
+  const safePage: PageId = ['fabric', 'trims', 'summary', 'testReports', 'history'].includes(
+    activePage
+  )
     ? activePage
     : 'fabric';
   const safeQuality = ['Pass / OK', 'Pending QC', 'Minor Issue', 'Hold', 'Reject'].includes(
@@ -1140,6 +1133,759 @@ export async function syncFullWorkspaceToCloud({
         }
       } else {
         handleFirestoreError(error, OperationType.WRITE, `workspaces/${uid}`);
+      }
+    }
+  }
+
+  return totalSynced;
+}
+
+// 6. Name-Keyed Cloud Drive Storage & Append-Only History Sync (Works Without Gmail Login)
+export interface NamedDriveSnapshot extends CloudWorkspaceSnapshot {
+  ownerName?: string;
+  historyEvents: HistoryEvent[];
+  knownHistoryIds: string[];
+}
+
+async function fetchAllDriveMatchingDocs(
+  driveId: string,
+  subcollection: 'fabricRows' | 'trimsRows' | 'entityProfiles' | 'testReports' | 'history'
+): Promise<QueryDocumentSnapshot[]> {
+  const colRef = collection(db, 'drives', driveId, subcollection);
+  const PAGE_SIZE = 250;
+  const allDocs: QueryDocumentSnapshot[] = [];
+  let cursor: QueryDocumentSnapshot | null = null;
+
+  while (true) {
+    const scopeConstraints: QueryConstraint[] =
+      subcollection === 'history'
+        ? [where('driveId', '==', driveId)]
+        : [where('ownerId', '==', driveId), where('workspaceId', '==', driveId)];
+
+    const constraints: QueryConstraint[] = [
+      ...scopeConstraints,
+      ...(cursor ? [startAfter(cursor)] : []),
+      limit(PAGE_SIZE),
+    ];
+    const snap = await getDocs(query(colRef, ...constraints));
+    allDocs.push(...snap.docs);
+    if (snap.docs.length < PAGE_SIZE) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+
+  return allDocs;
+}
+
+export async function fetchNamedDriveCloudWorkspace(driveId: string): Promise<NamedDriveSnapshot> {
+  const safeDriveId = sanitizeDocId(driveId);
+  const drivePath = `drives/${safeDriveId}`;
+  let hasWorkspaceDoc = false;
+  let ownerName: string | undefined;
+  let activePage: PageId | undefined;
+  let fabricBulk: FabricBulkSettings | undefined;
+
+  try {
+    const driveSnap = await getDoc(doc(db, 'drives', safeDriveId));
+    if (driveSnap.exists()) {
+      hasWorkspaceDoc = true;
+      const d = driveSnap.data();
+      ownerName = typeof d.ownerName === 'string' && d.ownerName.trim() ? d.ownerName.trim() : undefined;
+      activePage = (d.activePage as PageId) || 'fabric';
+      fabricBulk = {
+        date: String(d.bulkDate ?? '2026-12-06'),
+        personName: String(d.bulkPersonName ?? ownerName ?? 'Rahat'),
+        autoQty: Boolean(d.bulkAutoQty ?? true),
+        customQty: String(d.bulkCustomQty ?? ''),
+        quality: (d.bulkQuality as FabricBulkSettings['quality']) || 'Pass / OK',
+        autoFillOnCheck: Boolean(d.bulkAutoFillOnCheck ?? true),
+      };
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, drivePath);
+  }
+
+  if (!hasWorkspaceDoc) {
+    return {
+      hasWorkspaceDoc: false,
+      ownerName: undefined,
+      fabricRows: [],
+      trimsRows: [],
+      testReportRows: [],
+      supplierProfiles: {},
+      millProfiles: {},
+      historyEvents: [],
+      knownFabricIds: [],
+      knownTrimsIds: [],
+      knownProfileIds: [],
+      knownTestReportIds: [],
+      knownHistoryIds: [],
+    };
+  }
+
+  const fabricRows: FabricRow[] = [];
+  const trimsRows: TrimsRow[] = [];
+  const testReportRows: TestReportRow[] = [];
+  const supplierProfiles: Record<string, EntityProfile> = {};
+  const millProfiles: Record<string, EntityProfile> = {};
+  const historyEvents: HistoryEvent[] = [];
+  const knownFabricIds: string[] = [];
+  const knownTrimsIds: string[] = [];
+  const knownProfileIds: string[] = [];
+  const knownTestReportIds: string[] = [];
+  const knownHistoryIds: string[] = [];
+
+  try {
+    const fDocs = await fetchAllDriveMatchingDocs(safeDriveId, 'fabricRows');
+    fDocs.forEach((docSnap) => {
+      knownFabricIds.push(docSnap.id);
+      const d = docSnap.data();
+      fabricRows.push({
+        id: docSnap.id,
+        pc5: String(d.pc5 ?? ''),
+        colorwayCode: String(d.colorwayCode ?? ''),
+        gender: String(d.gender ?? ''),
+        contentDesc: String(d.contentDesc ?? ''),
+        materialCode: String(d.materialCode ?? ''),
+        lookColor: String(d.lookColor ?? ''),
+        mill: String(d.mill ?? ''),
+        unitsToBook: String(d.unitsToBook ?? 'YDS'),
+        bookingQty: finiteNum(d.bookingQty),
+        update: String(d.update ?? ''),
+        readyDate: String(d.readyDate ?? ''),
+        inhouseDate: String(d.inhouseDate ?? ''),
+        receivedBy: String(d.receivedBy ?? ''),
+        receivingQty: d.hasReceivingQty ? finiteNum(d.receivingQty) : '',
+        receivingQuality: (d.receivingQuality as FabricRow['receivingQuality']) || 'Pending QC',
+        rowColor: (d.rowColor as FabricRow['rowColor']) || 'default',
+        season: String(d.season ?? 'H2 2027'),
+        buyer: String(d.buyer ?? "Levi's"),
+        sampling: String(d.sampling ?? 'Proto'),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `${drivePath}/fabricRows`);
+  }
+
+  try {
+    const tDocs = await fetchAllDriveMatchingDocs(safeDriveId, 'trimsRows');
+    tDocs.forEach((docSnap) => {
+      knownTrimsIds.push(docSnap.id);
+      const d = docSnap.data();
+      trimsRows.push({
+        id: docSnap.id,
+        supplier: String(d.supplier ?? ''),
+        itemName: String(d.itemName ?? ''),
+        itemCode: String(d.itemCode ?? ''),
+        materialDesc: String(d.materialDesc ?? ''),
+        color: String(d.color ?? ''),
+        gender: String(d.gender ?? ''),
+        measurement: String(d.measurement ?? ''),
+        gmtsQty: finiteNum(d.gmtsQty),
+        qtyPerGmts: finiteNum(d.qtyPerGmts),
+        qty: finiteNum(d.qty),
+        estBookingQty: finiteNum(d.estBookingQty),
+        actBookingQty: finiteNum(d.actBookingQty),
+        storeComments: String(d.storeComments ?? ''),
+        bookingDate: String(d.bookingDate ?? ''),
+        rowColor: (d.rowColor as TrimsRow['rowColor']) || 'default',
+        season: String(d.season ?? 'H2 2027'),
+        buyer: String(d.buyer ?? "Levi's"),
+        sampling: String(d.sampling ?? 'Proto'),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `${drivePath}/trimsRows`);
+  }
+
+  try {
+    const pDocs = await fetchAllDriveMatchingDocs(safeDriveId, 'entityProfiles');
+    pDocs.forEach((docSnap) => {
+      knownProfileIds.push(docSnap.id);
+      const d = docSnap.data();
+      const prof: EntityProfile = {
+        itemLabel: String(d.itemLabel ?? ''),
+        bookingDate: String(d.bookingDate ?? ''),
+        estReadyDate: String(d.estReadyDate ?? ''),
+        actReadyDate: String(d.actReadyDate ?? ''),
+        pickupDate: String(d.pickupDate ?? ''),
+        eta: String(d.eta ?? ''),
+        inhouseDate: String(d.inhouseDate ?? ''),
+        piNo: String(d.piNo ?? ''),
+        piValue: finiteNum(d.piValue),
+        piStatus: (d.piStatus as EntityProfile['piStatus']) || 'Pending',
+        piEbsStatus: (d.piEbsStatus as EntityProfile['piEbsStatus']) || 'Pending',
+        piEbsRef: String(d.piEbsRef ?? ''),
+        paymentStatus: (d.paymentStatus as EntityProfile['paymentStatus']) || 'Pending',
+        ttFileName: String(d.ttFileName ?? ''),
+        docsShared: (d.docsShared as EntityProfile['docsShared']) || 'No',
+        packingListName: String(d.packingListName ?? ''),
+        reqMade: Boolean(d.reqMade),
+      };
+      const name = String(d.entityName ?? '');
+      if (d.entityType === 'mill' && name) {
+        millProfiles[name] = prof;
+      } else if (name) {
+        supplierProfiles[name] = prof;
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `${drivePath}/entityProfiles`);
+  }
+
+  try {
+    const rDocs = await fetchAllDriveMatchingDocs(safeDriveId, 'testReports');
+    rDocs.forEach((docSnap) => {
+      knownTestReportIds.push(docSnap.id);
+      const d = docSnap.data();
+      testReportRows.push({
+        id: docSnap.id,
+        account: (d.account as TestReportRow['account']) || "Levi's",
+        rowColor: (d.rowColor as TestReportRow['rowColor']) || 'default',
+        buyer: String(d.buyer ?? d.account ?? "Levi's"),
+        season: String(d.season ?? 'H2 2027'),
+        sampling: String(d.sampling ?? 'Lab Test'),
+        poNo: String(d.poNo ?? ''),
+        styleName: String(d.styleName ?? ''),
+        pc5: String(d.pc5 ?? ''),
+        colorwayCode: String(d.colorwayCode ?? ''),
+        materialCode: String(d.materialCode ?? ''),
+        mill: String(d.mill ?? ''),
+        washColor: String(d.washColor ?? ''),
+        labName: String(d.labName ?? ''),
+        garmentPackage: (d.garmentPackage as TestReportRow['garmentPackage']) || '',
+        garmentReportNo: String(d.garmentReportNo ?? ''),
+        garmentTestResult: (d.garmentTestResult as TestReportRow['garmentTestResult']) || '',
+        garmentReportDate: String(d.garmentReportDate ?? ''),
+        garmentReportRemarks: String(d.garmentReportRemarks ?? ''),
+        fabricPackage: (d.fabricPackage as TestReportRow['fabricPackage']) || '',
+        fabricTestNo: String(d.fabricTestNo ?? ''),
+        fabricTestResult: (d.fabricTestResult as TestReportRow['fabricTestResult']) || '',
+        fabricReportRemarks: String(d.fabricReportRemarks ?? ''),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `${drivePath}/testReports`);
+  }
+
+  try {
+    const hDocs = await fetchAllDriveMatchingDocs(safeDriveId, 'history');
+    hDocs.forEach((docSnap) => {
+      knownHistoryIds.push(docSnap.id);
+      const d = docSnap.data();
+      historyEvents.push({
+        id: docSnap.id,
+        timestampIso: String(d.timestampIso ?? new Date().toISOString()),
+        actorName: String(d.actorName ?? ownerName ?? 'User'),
+        section: (d.section as HistorySection) || 'Workspace',
+        action: (d.action as HistoryAction) || 'Edited',
+        target: String(d.target ?? ''),
+        details: String(d.details ?? ''),
+      });
+    });
+    historyEvents.sort((a, b) => b.timestampIso.localeCompare(a.timestampIso));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `${drivePath}/history`);
+  }
+
+  return {
+    hasWorkspaceDoc: true,
+    ownerName,
+    activePage,
+    fabricBulk,
+    fabricRows,
+    trimsRows,
+    testReportRows,
+    supplierProfiles,
+    millProfiles,
+    historyEvents,
+    knownFabricIds,
+    knownTrimsIds,
+    knownProfileIds,
+    knownTestReportIds,
+    knownHistoryIds,
+  };
+}
+
+export async function ensureAndSyncNamedDriveHeader(
+  driveId: string,
+  ownerName: string,
+  activePage: PageId,
+  bulk: FabricBulkSettings,
+  alreadyExists: boolean
+): Promise<void> {
+  const safeDriveId = sanitizeDocId(driveId);
+  const safeOwnerName = clampStr(ownerName.trim() || 'User', 80);
+  const drivePath = `drives/${safeDriveId}`;
+  const driveRef = doc(db, 'drives', safeDriveId);
+  const safePage: PageId = ['fabric', 'trims', 'summary', 'testReports', 'history'].includes(
+    activePage
+  )
+    ? activePage
+    : 'fabric';
+  const safeQuality = ['Pass / OK', 'Pending QC', 'Minor Issue', 'Hold', 'Reject'].includes(
+    bulk.quality
+  )
+    ? bulk.quality
+    : 'Pass / OK';
+
+  const createPayload = {
+    driveId: safeDriveId,
+    ownerName: safeOwnerName,
+    activePage: safePage,
+    bulkDate: clampStr(bulk.date, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkDateMax),
+    bulkPersonName: clampStr(
+      bulk.personName,
+      BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkPersonNameMax
+    ),
+    bulkAutoQty: Boolean(bulk.autoQty),
+    bulkCustomQty: clampStr(bulk.customQty, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkCustomQtyMax),
+    bulkQuality: safeQuality,
+    bulkAutoFillOnCheck: Boolean(bulk.autoFillOnCheck),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const updatePayload = {
+    ownerName: safeOwnerName,
+    activePage: safePage,
+    bulkDate: clampStr(bulk.date, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkDateMax),
+    bulkPersonName: clampStr(
+      bulk.personName,
+      BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkPersonNameMax
+    ),
+    bulkAutoQty: Boolean(bulk.autoQty),
+    bulkCustomQty: clampStr(bulk.customQty, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkCustomQtyMax),
+    bulkQuality: safeQuality,
+    bulkAutoFillOnCheck: Boolean(bulk.autoFillOnCheck),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (!alreadyExists) {
+      await setDoc(driveRef, createPayload);
+    } else {
+      try {
+        await updateDoc(driveRef, updatePayload);
+      } catch (err) {
+        if (isNotFoundError(err)) {
+          await setDoc(driveRef, createPayload);
+        } else {
+          throw err;
+        }
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      alreadyExists ? OperationType.UPDATE : OperationType.CREATE,
+      drivePath
+    );
+  }
+}
+
+export function buildDriveHistoryEventPayload(driveId: string, ev: HistoryEvent) {
+  const safeDriveId = sanitizeDocId(driveId);
+  const validSections: HistorySection[] = [
+    'Fabric',
+    'Trims',
+    'Summary',
+    'Test Reports',
+    'Import',
+    'Cloud Sync',
+    'Workspace',
+  ];
+  const validActions: HistoryAction[] = [
+    'Added',
+    'Edited',
+    'Deleted',
+    'Inhouse',
+    'Imported',
+    'Synced',
+    'Bulk Edit',
+    'Restored',
+  ];
+  const safeSection: HistorySection = validSections.includes(ev.section) ? ev.section : 'Workspace';
+  const safeAction: HistoryAction = validActions.includes(ev.action) ? ev.action : 'Edited';
+
+  return {
+    driveId: safeDriveId,
+    actorName: clampStr(
+      ev.actorName.trim() || 'User',
+      BLUEPRINT_CONSTRAINTS.DRIVE_HISTORY.actorNameMax
+    ),
+    section: safeSection,
+    action: safeAction,
+    target: clampStr(ev.target, BLUEPRINT_CONSTRAINTS.DRIVE_HISTORY.targetMax),
+    details: clampStr(ev.details, BLUEPRINT_CONSTRAINTS.DRIVE_HISTORY.detailsMax),
+    timestampIso: clampStr(
+      ev.timestampIso || new Date().toISOString(),
+      BLUEPRINT_CONSTRAINTS.DRIVE_HISTORY.timestampIsoMax
+    ),
+    createdAt: serverTimestamp(),
+  };
+}
+
+export async function deleteManyNamedDriveDocs(
+  driveId: string,
+  subcollection: 'fabricRows' | 'trimsRows' | 'testReports' | 'history',
+  rowIds: string[],
+  knownCloudIds: Set<string>
+): Promise<void> {
+  const safeDriveId = sanitizeDocId(driveId);
+  const targets = Array.from(new Set(rowIds.map(sanitizeDocId))).filter((id) =>
+    knownCloudIds.has(id)
+  );
+  if (targets.length === 0) return;
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+    const chunk = targets.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const safeId of chunk) {
+      batch.delete(doc(db, 'drives', safeDriveId, subcollection, safeId));
+    }
+    try {
+      await batch.commit();
+      for (const safeId of chunk) knownCloudIds.delete(safeId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `drives/${safeDriveId}/${subcollection}`);
+    }
+  }
+}
+
+export async function clearNamedDriveHistoryFromCloud(
+  driveId: string,
+  eventIds: string[],
+  knownHistoryIds: Set<string>
+): Promise<void> {
+  return deleteManyNamedDriveDocs(driveId, 'history', eventIds, knownHistoryIds);
+}
+
+export interface NamedDriveSyncParams {
+  driveId: string;
+  ownerName: string;
+  activePage: PageId;
+  bulk: FabricBulkSettings;
+  hasWorkspaceDoc: boolean;
+  syncHeader?: boolean;
+  fabricRows: FabricRow[];
+  trimsRows: TrimsRow[];
+  testReportRows: TestReportRow[];
+  supplierProfiles: Record<string, EntityProfile>;
+  millProfiles: Record<string, EntityProfile>;
+  historyEvents?: HistoryEvent[];
+  knownFabricIds: Set<string>;
+  knownTrimsIds: Set<string>;
+  knownProfileIds: Set<string>;
+  knownTestReportIds: Set<string>;
+  knownHistoryIds: Set<string>;
+  fabricIdsToDelete?: string[];
+  trimsIdsToDelete?: string[];
+  testReportIdsToDelete?: string[];
+}
+
+export async function syncNamedDriveWorkspaceToCloud({
+  driveId,
+  ownerName,
+  activePage,
+  bulk,
+  hasWorkspaceDoc,
+  syncHeader = true,
+  fabricRows,
+  trimsRows,
+  testReportRows,
+  supplierProfiles,
+  millProfiles,
+  historyEvents = [],
+  knownFabricIds,
+  knownTrimsIds,
+  knownProfileIds,
+  knownTestReportIds,
+  knownHistoryIds,
+  fabricIdsToDelete = [],
+  trimsIdsToDelete = [],
+  testReportIdsToDelete = [],
+}: NamedDriveSyncParams): Promise<number> {
+  const safeDriveId = sanitizeDocId(driveId);
+  let totalSynced = 0;
+
+  if (!hasWorkspaceDoc || syncHeader) {
+    await ensureAndSyncNamedDriveHeader(safeDriveId, ownerName, activePage, bulk, hasWorkspaceDoc);
+    totalSynced += 1;
+  }
+
+  if (fabricIdsToDelete.length > 0) {
+    await deleteManyNamedDriveDocs(safeDriveId, 'fabricRows', fabricIdsToDelete, knownFabricIds);
+  }
+  if (trimsIdsToDelete.length > 0) {
+    await deleteManyNamedDriveDocs(safeDriveId, 'trimsRows', trimsIdsToDelete, knownTrimsIds);
+  }
+  if (testReportIdsToDelete.length > 0) {
+    await deleteManyNamedDriveDocs(
+      safeDriveId,
+      'testReports',
+      testReportIdsToDelete,
+      knownTestReportIds
+    );
+  }
+
+  type WriteOp = {
+    applyToBatch: (batch: ReturnType<typeof writeBatch>) => void;
+    markKnown: () => void;
+    fallbackSingle: () => Promise<void>;
+  };
+
+  const ops: WriteOp[] = [];
+
+  for (const r of fabricRows) {
+    const safeId = sanitizeDocId(r.id);
+    const ref = doc(db, 'drives', safeDriveId, 'fabricRows', safeId);
+    const isCreate = !knownFabricIds.has(safeId);
+    ops.push({
+      applyToBatch: (b) => {
+        if (isCreate) b.set(ref, buildFabricRowPayload(safeDriveId, r, true));
+        else b.update(ref, buildFabricRowPayload(safeDriveId, r, false));
+      },
+      markKnown: () => knownFabricIds.add(safeId),
+      fallbackSingle: async () => {
+        try {
+          if (knownFabricIds.has(safeId)) {
+            try {
+              await updateDoc(ref, buildFabricRowPayload(safeDriveId, r, false));
+            } catch (err) {
+              if (isNotFoundError(err)) {
+                await setDoc(ref, buildFabricRowPayload(safeDriveId, r, true));
+              } else {
+                throw err;
+              }
+            }
+          } else {
+            await setDoc(ref, buildFabricRowPayload(safeDriveId, r, true));
+          }
+          knownFabricIds.add(safeId);
+        } catch (error) {
+          handleFirestoreError(
+            error,
+            knownFabricIds.has(safeId) ? OperationType.UPDATE : OperationType.CREATE,
+            `drives/${safeDriveId}/fabricRows/${safeId}`
+          );
+        }
+      },
+    });
+  }
+
+  for (const r of trimsRows) {
+    const safeId = sanitizeDocId(r.id);
+    const ref = doc(db, 'drives', safeDriveId, 'trimsRows', safeId);
+    const isCreate = !knownTrimsIds.has(safeId);
+    ops.push({
+      applyToBatch: (b) => {
+        if (isCreate) b.set(ref, buildTrimsRowPayload(safeDriveId, r, true));
+        else b.update(ref, buildTrimsRowPayload(safeDriveId, r, false));
+      },
+      markKnown: () => knownTrimsIds.add(safeId),
+      fallbackSingle: async () => {
+        try {
+          if (knownTrimsIds.has(safeId)) {
+            try {
+              await updateDoc(ref, buildTrimsRowPayload(safeDriveId, r, false));
+            } catch (err) {
+              if (isNotFoundError(err)) {
+                await setDoc(ref, buildTrimsRowPayload(safeDriveId, r, true));
+              } else {
+                throw err;
+              }
+            }
+          } else {
+            await setDoc(ref, buildTrimsRowPayload(safeDriveId, r, true));
+          }
+          knownTrimsIds.add(safeId);
+        } catch (error) {
+          handleFirestoreError(
+            error,
+            knownTrimsIds.has(safeId) ? OperationType.UPDATE : OperationType.CREATE,
+            `drives/${safeDriveId}/trimsRows/${safeId}`
+          );
+        }
+      },
+    });
+  }
+
+  for (const r of testReportRows) {
+    const safeId = sanitizeDocId(r.id);
+    const ref = doc(db, 'drives', safeDriveId, 'testReports', safeId);
+    const isCreate = !knownTestReportIds.has(safeId);
+    ops.push({
+      applyToBatch: (b) => {
+        if (isCreate) b.set(ref, buildTestReportPayload(safeDriveId, r, true));
+        else b.update(ref, buildTestReportPayload(safeDriveId, r, false));
+      },
+      markKnown: () => knownTestReportIds.add(safeId),
+      fallbackSingle: async () => {
+        try {
+          if (knownTestReportIds.has(safeId)) {
+            try {
+              await updateDoc(ref, buildTestReportPayload(safeDriveId, r, false));
+            } catch (err) {
+              if (isNotFoundError(err)) {
+                await setDoc(ref, buildTestReportPayload(safeDriveId, r, true));
+              } else {
+                throw err;
+              }
+            }
+          } else {
+            await setDoc(ref, buildTestReportPayload(safeDriveId, r, true));
+          }
+          knownTestReportIds.add(safeId);
+        } catch (error) {
+          handleFirestoreError(
+            error,
+            knownTestReportIds.has(safeId) ? OperationType.UPDATE : OperationType.CREATE,
+            `drives/${safeDriveId}/testReports/${safeId}`
+          );
+        }
+      },
+    });
+  }
+
+  for (const [supName, prof] of Object.entries(supplierProfiles)) {
+    const trimmed = supName.trim();
+    if (!trimmed) continue;
+    const safeId = makeProfileDocId('supplier', trimmed);
+    const ref = doc(db, 'drives', safeDriveId, 'entityProfiles', safeId);
+    const isCreate = !knownProfileIds.has(safeId);
+    ops.push({
+      applyToBatch: (b) => {
+        if (isCreate) b.set(ref, buildEntityProfilePayload(safeDriveId, 'supplier', trimmed, prof, true));
+        else b.update(ref, buildEntityProfilePayload(safeDriveId, 'supplier', trimmed, prof, false));
+      },
+      markKnown: () => knownProfileIds.add(safeId),
+      fallbackSingle: async () => {
+        try {
+          if (knownProfileIds.has(safeId)) {
+            try {
+              await updateDoc(
+                ref,
+                buildEntityProfilePayload(safeDriveId, 'supplier', trimmed, prof, false)
+              );
+            } catch (err) {
+              if (isNotFoundError(err)) {
+                await setDoc(
+                  ref,
+                  buildEntityProfilePayload(safeDriveId, 'supplier', trimmed, prof, true)
+                );
+              } else {
+                throw err;
+              }
+            }
+          } else {
+            await setDoc(
+              ref,
+              buildEntityProfilePayload(safeDriveId, 'supplier', trimmed, prof, true)
+            );
+          }
+          knownProfileIds.add(safeId);
+        } catch (error) {
+          handleFirestoreError(
+            error,
+            knownProfileIds.has(safeId) ? OperationType.UPDATE : OperationType.CREATE,
+            `drives/${safeDriveId}/entityProfiles/${safeId}`
+          );
+        }
+      },
+    });
+  }
+
+  for (const [millName, prof] of Object.entries(millProfiles)) {
+    const trimmed = millName.trim();
+    if (!trimmed) continue;
+    const safeId = makeProfileDocId('mill', trimmed);
+    const ref = doc(db, 'drives', safeDriveId, 'entityProfiles', safeId);
+    const isCreate = !knownProfileIds.has(safeId);
+    ops.push({
+      applyToBatch: (b) => {
+        if (isCreate) b.set(ref, buildEntityProfilePayload(safeDriveId, 'mill', trimmed, prof, true));
+        else b.update(ref, buildEntityProfilePayload(safeDriveId, 'mill', trimmed, prof, false));
+      },
+      markKnown: () => knownProfileIds.add(safeId),
+      fallbackSingle: async () => {
+        try {
+          if (knownProfileIds.has(safeId)) {
+            try {
+              await updateDoc(
+                ref,
+                buildEntityProfilePayload(safeDriveId, 'mill', trimmed, prof, false)
+              );
+            } catch (err) {
+              if (isNotFoundError(err)) {
+                await setDoc(
+                  ref,
+                  buildEntityProfilePayload(safeDriveId, 'mill', trimmed, prof, true)
+                );
+              } else {
+                throw err;
+              }
+            }
+          } else {
+            await setDoc(ref, buildEntityProfilePayload(safeDriveId, 'mill', trimmed, prof, true));
+          }
+          knownProfileIds.add(safeId);
+        } catch (error) {
+          handleFirestoreError(
+            error,
+            knownProfileIds.has(safeId) ? OperationType.UPDATE : OperationType.CREATE,
+            `drives/${safeDriveId}/entityProfiles/${safeId}`
+          );
+        }
+      },
+    });
+  }
+
+  // Append-only History events (allow create only; never update)
+  for (const ev of historyEvents) {
+    const safeId = sanitizeDocId(ev.id);
+    if (knownHistoryIds.has(safeId)) continue;
+    const ref = doc(db, 'drives', safeDriveId, 'history', safeId);
+    ops.push({
+      applyToBatch: (b) => {
+        b.set(ref, buildDriveHistoryEventPayload(safeDriveId, ev));
+      },
+      markKnown: () => knownHistoryIds.add(safeId),
+      fallbackSingle: async () => {
+        if (knownHistoryIds.has(safeId)) return;
+        try {
+          await setDoc(ref, buildDriveHistoryEventPayload(safeDriveId, ev));
+          knownHistoryIds.add(safeId);
+        } catch (error) {
+          handleFirestoreError(
+            error,
+            OperationType.CREATE,
+            `drives/${safeDriveId}/history/${safeId}`
+          );
+        }
+      },
+    });
+  }
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const chunk = ops.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      op.applyToBatch(batch);
+    }
+    try {
+      await batch.commit();
+      for (const op of chunk) op.markKnown();
+      totalSynced += chunk.length;
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        for (const op of chunk) {
+          await op.fallbackSingle();
+          totalSynced += 1;
+        }
+      } else {
+        handleFirestoreError(error, OperationType.WRITE, `drives/${safeDriveId}`);
       }
     }
   }

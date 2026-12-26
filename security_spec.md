@@ -22,3 +22,7 @@
 10. **Payload 10 (Cross-Tenant Subcollection Read / List)**: Authenticated user `uid_attacker` attempts `get` or `list` on `/workspaces/uid_victim/entityProfiles` -> `PERMISSION_DENIED`.
 11. **Payload 11 (Value Poisoning on Whitelisted Update Key)**: Authenticated owner updates whitelisted key `bookingQty` on `/workspaces/uid_owner/fabricRows/fab_1` with a string `"4200"` instead of a number -> `PERMISSION_DENIED`.
 12. **Payload 12 (Cross-Workspace Payload Mismatch)**: Authenticated owner `uid_owner` creates `/workspaces/uid_owner/trimsRows/trim_1` with payload `workspaceId: "other_ws"` -> `PERMISSION_DENIED`.
+13. **Payload 13 (Named Drive Enumeration / List Scrape)**: Any client attempts `list` on `/drives` root collection -> `PERMISSION_DENIED` (only exact `get` by known `driveId` is permitted).
+14. **Payload 14 (History Tampering / Overwrite)**: Client attempts `update` on `/drives/drive_rahat/history/evt_1` -> `PERMISSION_DENIED` (history audit logs are append-only).
+15. **Payload 15 (Orphaned Named Drive Record)**: Client attempts to create `/drives/drive_nonexistent/fabricRows/fab_1` when parent `/drives/drive_nonexistent` does not exist -> `PERMISSION_DENIED` (Master Gate failure).
+

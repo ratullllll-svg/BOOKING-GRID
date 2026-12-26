@@ -28,12 +28,19 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    // Master Gate helper verifying parent workspace ownership
+    // Master Gate helper verifying parent workspace ownership (Auth-scoped workspaces)
     function isParentWorkspaceOwner(workspaceId) {
       return isSignedIn() &&
         request.auth.uid == workspaceId &&
         exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
         get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    // Master Gate helper verifying parent Named Drive exists
+    function isDriveParentPresent(driveId) {
+      return isValidId(driveId) &&
+        exists(/databases/$(database)/documents/drives/$(driveId)) &&
+        get(/databases/$(database)/documents/drives/$(driveId)).data.driveId == driveId;
     }
 
     // 3. Standalone Validation Blueprints (Synced verbatim with firebase-blueprint.json)
@@ -70,7 +77,7 @@ service cloud.firestore {
         data.ownerId == workspaceId &&
         data.activePage is string &&
         data.activePage.size() <= 16 &&
-        data.activePage in ['fabric', 'trims', 'summary', 'testReports'] &&
+        data.activePage in ['fabric', 'trims', 'summary', 'testReports', 'history'] &&
         data.bulkDate is string &&
         data.bulkDate.size() <= 20 &&
         data.bulkPersonName is string &&
@@ -86,7 +93,60 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidFabricRow(data, workspaceId) {
+    function isValidNamedDrive(data, driveId) {
+      return data.keys().hasAll([
+          'driveId',
+          'ownerName',
+          'activePage',
+          'bulkDate',
+          'bulkPersonName',
+          'bulkAutoQty',
+          'bulkCustomQty',
+          'bulkQuality',
+          'bulkAutoFillOnCheck',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'driveId',
+          'ownerName',
+          'activePage',
+          'bulkDate',
+          'bulkPersonName',
+          'bulkAutoQty',
+          'bulkCustomQty',
+          'bulkQuality',
+          'bulkAutoFillOnCheck',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.driveId is string &&
+        data.driveId.size() >= 1 &&
+        data.driveId.size() <= 128 &&
+        data.driveId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.driveId == driveId &&
+        data.ownerName is string &&
+        data.ownerName.size() >= 1 &&
+        data.ownerName.size() <= 80 &&
+        data.activePage is string &&
+        data.activePage.size() <= 16 &&
+        data.activePage in ['fabric', 'trims', 'summary', 'testReports', 'history'] &&
+        data.bulkDate is string &&
+        data.bulkDate.size() <= 20 &&
+        data.bulkPersonName is string &&
+        data.bulkPersonName.size() <= 80 &&
+        data.bulkAutoQty is bool &&
+        data.bulkCustomQty is string &&
+        data.bulkCustomQty.size() <= 24 &&
+        data.bulkQuality is string &&
+        data.bulkQuality.size() <= 32 &&
+        data.bulkQuality in ['Pass / OK', 'Pending QC', 'Minor Issue', 'Hold', 'Reject'] &&
+        data.bulkAutoFillOnCheck is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFabricRowFields(data, expectedOwnerId, expectedWorkspaceId) {
       return data.keys().hasAll([
           'ownerId',
           'workspaceId',
@@ -143,12 +203,12 @@ service cloud.firestore {
         data.ownerId.size() >= 1 &&
         data.ownerId.size() <= 128 &&
         data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.ownerId == request.auth.uid &&
+        data.ownerId == expectedOwnerId &&
         data.workspaceId is string &&
         data.workspaceId.size() >= 1 &&
         data.workspaceId.size() <= 128 &&
         data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.workspaceId == workspaceId &&
+        data.workspaceId == expectedWorkspaceId &&
         data.pc5 is string && data.pc5.size() <= 64 &&
         data.colorwayCode is string && data.colorwayCode.size() <= 64 &&
         data.gender is string && data.gender.size() <= 32 &&
@@ -177,7 +237,15 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidTrimsRow(data, workspaceId) {
+    function isValidFabricRow(data, workspaceId) {
+      return isValidFabricRowFields(data, request.auth.uid, workspaceId);
+    }
+
+    function isValidDriveFabricRow(data, driveId) {
+      return isValidFabricRowFields(data, driveId, driveId);
+    }
+
+    function isValidTrimsRowFields(data, expectedOwnerId, expectedWorkspaceId) {
       return data.keys().hasAll([
           'ownerId',
           'workspaceId',
@@ -230,12 +298,12 @@ service cloud.firestore {
         data.ownerId.size() >= 1 &&
         data.ownerId.size() <= 128 &&
         data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.ownerId == request.auth.uid &&
+        data.ownerId == expectedOwnerId &&
         data.workspaceId is string &&
         data.workspaceId.size() >= 1 &&
         data.workspaceId.size() <= 128 &&
         data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.workspaceId == workspaceId &&
+        data.workspaceId == expectedWorkspaceId &&
         data.supplier is string && data.supplier.size() <= 120 &&
         data.itemName is string && data.itemName.size() <= 120 &&
         data.itemCode is string && data.itemCode.size() <= 80 &&
@@ -260,7 +328,15 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidEntityProfile(data, workspaceId) {
+    function isValidTrimsRow(data, workspaceId) {
+      return isValidTrimsRowFields(data, request.auth.uid, workspaceId);
+    }
+
+    function isValidDriveTrimsRow(data, driveId) {
+      return isValidTrimsRowFields(data, driveId, driveId);
+    }
+
+    function isValidEntityProfileFields(data, expectedOwnerId, expectedWorkspaceId) {
       return data.keys().hasAll([
           'ownerId',
           'workspaceId',
@@ -315,12 +391,12 @@ service cloud.firestore {
         data.ownerId.size() >= 1 &&
         data.ownerId.size() <= 128 &&
         data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.ownerId == request.auth.uid &&
+        data.ownerId == expectedOwnerId &&
         data.workspaceId is string &&
         data.workspaceId.size() >= 1 &&
         data.workspaceId.size() <= 128 &&
         data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.workspaceId == workspaceId &&
+        data.workspaceId == expectedWorkspaceId &&
         data.entityType is string &&
         data.entityType.size() <= 16 &&
         data.entityType in ['supplier', 'mill'] &&
@@ -356,7 +432,15 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidTestReportRow(data, workspaceId) {
+    function isValidEntityProfile(data, workspaceId) {
+      return isValidEntityProfileFields(data, request.auth.uid, workspaceId);
+    }
+
+    function isValidDriveEntityProfile(data, driveId) {
+      return isValidEntityProfileFields(data, driveId, driveId);
+    }
+
+    function isValidTestReportRowFields(data, expectedOwnerId, expectedWorkspaceId) {
       return data.keys().hasAll([
           'ownerId',
           'workspaceId',
@@ -417,12 +501,12 @@ service cloud.firestore {
         data.ownerId.size() >= 1 &&
         data.ownerId.size() <= 128 &&
         data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.ownerId == request.auth.uid &&
+        data.ownerId == expectedOwnerId &&
         data.workspaceId is string &&
         data.workspaceId.size() >= 1 &&
         data.workspaceId.size() <= 128 &&
         data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.workspaceId == workspaceId &&
+        data.workspaceId == expectedWorkspaceId &&
         data.account is string &&
         data.account.size() <= 32 &&
         data.account in ["Levi's", 'Orbico', 'Liverpool'] &&
@@ -461,7 +545,56 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // 4. Collection Match Blocks
+    function isValidTestReportRow(data, workspaceId) {
+      return isValidTestReportRowFields(data, request.auth.uid, workspaceId);
+    }
+
+    function isValidDriveTestReportRow(data, driveId) {
+      return isValidTestReportRowFields(data, driveId, driveId);
+    }
+
+    function isValidDriveHistoryEvent(data, driveId) {
+      return data.keys().hasAll([
+          'driveId',
+          'actorName',
+          'section',
+          'action',
+          'target',
+          'details',
+          'timestampIso',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'driveId',
+          'actorName',
+          'section',
+          'action',
+          'target',
+          'details',
+          'timestampIso',
+          'createdAt'
+        ]) &&
+        data.driveId is string &&
+        data.driveId.size() >= 1 &&
+        data.driveId.size() <= 128 &&
+        data.driveId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.driveId == driveId &&
+        data.actorName is string &&
+        data.actorName.size() >= 1 &&
+        data.actorName.size() <= 80 &&
+        data.section is string &&
+        data.section.size() <= 32 &&
+        data.section in ['Fabric', 'Trims', 'Summary', 'Test Reports', 'Import', 'Cloud Sync', 'Workspace'] &&
+        data.action is string &&
+        data.action.size() <= 32 &&
+        data.action in ['Added', 'Edited', 'Deleted', 'Inhouse', 'Imported', 'Synced', 'Bulk Edit', 'Restored'] &&
+        data.target is string && data.target.size() <= 160 &&
+        data.details is string && data.details.size() <= 400 &&
+        data.timestampIso is string && data.timestampIso.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    // 4A. Collection Match Blocks: Auth-Scoped Workspaces
     match /workspaces/{workspaceId} {
       allow get: if isSignedIn() &&
         isValidId(workspaceId) &&
@@ -482,9 +615,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Action 1: Switch active view page
           incoming().diff(existing()).affectedKeys().hasOnly(['activePage', 'updatedAt']) ||
-          // Action 2: Update bulk receiving settings & page preferences
           incoming().diff(existing()).affectedKeys().hasOnly([
             'activePage',
             'bulkDate',
@@ -502,7 +633,6 @@ service cloud.firestore {
         request.auth.uid == workspaceId &&
         existing().ownerId == request.auth.uid;
 
-      // Subcollection 1: Fabric Mill Booking Rows
       match /fabricRows/{rowId} {
         allow get: if isSignedIn() &&
           isValidId(workspaceId) &&
@@ -534,9 +664,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           isParentWorkspaceOwner(workspaceId) &&
           (
-            // Action 1: Cycle row highlight flag
             incoming().diff(existing()).affectedKeys().hasOnly(['rowColor', 'updatedAt']) ||
-            // Action 2: Quick Inhouse or Bulk Receiving update
             incoming().diff(existing()).affectedKeys().hasOnly([
               'inhouseDate',
               'receivedBy',
@@ -546,7 +674,6 @@ service cloud.firestore {
               'rowColor',
               'updatedAt'
             ]) ||
-            // Action 3: Full fabric row cell edit or Excel/PI sync
             incoming().diff(existing()).affectedKeys().hasOnly([
               'pc5',
               'colorwayCode',
@@ -580,7 +707,6 @@ service cloud.firestore {
           isParentWorkspaceOwner(workspaceId);
       }
 
-      // Subcollection 2: Trims Supplier Booking Rows
       match /trimsRows/{rowId} {
         allow get: if isSignedIn() &&
           isValidId(workspaceId) &&
@@ -612,9 +738,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           isParentWorkspaceOwner(workspaceId) &&
           (
-            // Action 1: Cycle row highlight flag
             incoming().diff(existing()).affectedKeys().hasOnly(['rowColor', 'updatedAt']) ||
-            // Action 2: Full trims row cell edit, consumption recalculation, or Excel/PI sync
             incoming().diff(existing()).affectedKeys().hasOnly([
               'supplier',
               'itemName',
@@ -646,7 +770,6 @@ service cloud.firestore {
           isParentWorkspaceOwner(workspaceId);
       }
 
-      // Subcollection 3: Supplier & Mill Entity Profiles
       match /entityProfiles/{profileId} {
         allow get: if isSignedIn() &&
           isValidId(workspaceId) &&
@@ -680,7 +803,6 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           isParentWorkspaceOwner(workspaceId) &&
           (
-            // Action 1: Update schedule / inhouse / requisition dates
             incoming().diff(existing()).affectedKeys().hasOnly([
               'itemLabel',
               'bookingDate',
@@ -692,7 +814,6 @@ service cloud.firestore {
               'reqMade',
               'updatedAt'
             ]) ||
-            // Action 2: Update PI, payment, or shipping document fields
             incoming().diff(existing()).affectedKeys().hasOnly([
               'itemLabel',
               'bookingDate',
@@ -723,7 +844,6 @@ service cloud.firestore {
           isParentWorkspaceOwner(workspaceId);
       }
 
-      // Subcollection 4: Levi's, Orbico & Liverpool Test Reports
       match /testReports/{reportId} {
         allow get: if isSignedIn() &&
           isValidId(workspaceId) &&
@@ -755,9 +875,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           isParentWorkspaceOwner(workspaceId) &&
           (
-            // Action 1: Cycle row highlight flag
             incoming().diff(existing()).affectedKeys().hasOnly(['rowColor', 'updatedAt']) ||
-            // Action 2: Update garment or fabric lab test report fields
             incoming().diff(existing()).affectedKeys().hasOnly([
               'account',
               'rowColor',
@@ -791,6 +909,330 @@ service cloud.firestore {
           existing().ownerId == request.auth.uid &&
           existing().workspaceId == workspaceId &&
           isParentWorkspaceOwner(workspaceId);
+      }
+    }
+
+    // 4B. Collection Match Blocks: Name-Keyed Cloud Drives (No Gmail Required)
+    match /drives/{driveId} {
+      // Forbid listing all drives so nobody can enumerate workspace names
+      allow list: if false;
+
+      allow get: if isValidId(driveId) &&
+        (resource == null || existing().driveId == driveId);
+
+      allow create: if isValidId(driveId) &&
+        isValidNamedDrive(incoming(), driveId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(driveId) &&
+        isValidNamedDrive(incoming(), driveId) &&
+        existing().driveId == driveId &&
+        incoming().driveId == existing().driveId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['activePage', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'ownerName',
+            'activePage',
+            'bulkDate',
+            'bulkPersonName',
+            'bulkAutoQty',
+            'bulkCustomQty',
+            'bulkQuality',
+            'bulkAutoFillOnCheck',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+
+      match /fabricRows/{rowId} {
+        allow get: if isValidId(driveId) &&
+          isValidId(rowId) &&
+          (resource == null || (existing().ownerId == driveId && existing().workspaceId == driveId)) &&
+          isDriveParentPresent(driveId);
+
+        allow list: if isValidId(driveId) &&
+          resource.data.ownerId == driveId &&
+          resource.data.workspaceId == driveId &&
+          isDriveParentPresent(driveId);
+
+        allow create: if isValidId(driveId) &&
+          isValidId(rowId) &&
+          isValidDriveFabricRow(incoming(), driveId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isDriveParentPresent(driveId);
+
+        allow update: if isValidId(driveId) &&
+          isValidId(rowId) &&
+          isValidDriveFabricRow(incoming(), driveId) &&
+          existing().ownerId == driveId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isDriveParentPresent(driveId) &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['rowColor', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'inhouseDate',
+              'receivedBy',
+              'receivingQty',
+              'hasReceivingQty',
+              'receivingQuality',
+              'rowColor',
+              'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pc5',
+              'colorwayCode',
+              'gender',
+              'contentDesc',
+              'materialCode',
+              'lookColor',
+              'mill',
+              'unitsToBook',
+              'bookingQty',
+              'update',
+              'readyDate',
+              'inhouseDate',
+              'receivedBy',
+              'receivingQty',
+              'hasReceivingQty',
+              'receivingQuality',
+              'rowColor',
+              'season',
+              'buyer',
+              'sampling',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(driveId) &&
+          isValidId(rowId) &&
+          existing().ownerId == driveId &&
+          existing().workspaceId == driveId &&
+          isDriveParentPresent(driveId);
+      }
+
+      match /trimsRows/{rowId} {
+        allow get: if isValidId(driveId) &&
+          isValidId(rowId) &&
+          (resource == null || (existing().ownerId == driveId && existing().workspaceId == driveId)) &&
+          isDriveParentPresent(driveId);
+
+        allow list: if isValidId(driveId) &&
+          resource.data.ownerId == driveId &&
+          resource.data.workspaceId == driveId &&
+          isDriveParentPresent(driveId);
+
+        allow create: if isValidId(driveId) &&
+          isValidId(rowId) &&
+          isValidDriveTrimsRow(incoming(), driveId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isDriveParentPresent(driveId);
+
+        allow update: if isValidId(driveId) &&
+          isValidId(rowId) &&
+          isValidDriveTrimsRow(incoming(), driveId) &&
+          existing().ownerId == driveId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isDriveParentPresent(driveId) &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['rowColor', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'supplier',
+              'itemName',
+              'itemCode',
+              'materialDesc',
+              'color',
+              'gender',
+              'measurement',
+              'gmtsQty',
+              'qtyPerGmts',
+              'qty',
+              'estBookingQty',
+              'actBookingQty',
+              'storeComments',
+              'bookingDate',
+              'rowColor',
+              'season',
+              'buyer',
+              'sampling',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(driveId) &&
+          isValidId(rowId) &&
+          existing().ownerId == driveId &&
+          existing().workspaceId == driveId &&
+          isDriveParentPresent(driveId);
+      }
+
+      match /entityProfiles/{profileId} {
+        allow get: if isValidId(driveId) &&
+          isValidId(profileId) &&
+          (resource == null || (existing().ownerId == driveId && existing().workspaceId == driveId)) &&
+          isDriveParentPresent(driveId);
+
+        allow list: if isValidId(driveId) &&
+          resource.data.ownerId == driveId &&
+          resource.data.workspaceId == driveId &&
+          isDriveParentPresent(driveId);
+
+        allow create: if isValidId(driveId) &&
+          isValidId(profileId) &&
+          isValidDriveEntityProfile(incoming(), driveId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isDriveParentPresent(driveId);
+
+        allow update: if isValidId(driveId) &&
+          isValidId(profileId) &&
+          isValidDriveEntityProfile(incoming(), driveId) &&
+          existing().ownerId == driveId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().entityType == existing().entityType &&
+          incoming().entityName == existing().entityName &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isDriveParentPresent(driveId) &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'itemLabel',
+              'bookingDate',
+              'estReadyDate',
+              'actReadyDate',
+              'pickupDate',
+              'eta',
+              'inhouseDate',
+              'reqMade',
+              'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'itemLabel',
+              'bookingDate',
+              'estReadyDate',
+              'actReadyDate',
+              'pickupDate',
+              'eta',
+              'inhouseDate',
+              'piNo',
+              'piValue',
+              'piStatus',
+              'piEbsStatus',
+              'piEbsRef',
+              'paymentStatus',
+              'ttFileName',
+              'docsShared',
+              'packingListName',
+              'reqMade',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(driveId) &&
+          isValidId(profileId) &&
+          existing().ownerId == driveId &&
+          existing().workspaceId == driveId &&
+          isDriveParentPresent(driveId);
+      }
+
+      match /testReports/{reportId} {
+        allow get: if isValidId(driveId) &&
+          isValidId(reportId) &&
+          (resource == null || (existing().ownerId == driveId && existing().workspaceId == driveId)) &&
+          isDriveParentPresent(driveId);
+
+        allow list: if isValidId(driveId) &&
+          resource.data.ownerId == driveId &&
+          resource.data.workspaceId == driveId &&
+          isDriveParentPresent(driveId);
+
+        allow create: if isValidId(driveId) &&
+          isValidId(reportId) &&
+          isValidDriveTestReportRow(incoming(), driveId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isDriveParentPresent(driveId);
+
+        allow update: if isValidId(driveId) &&
+          isValidId(reportId) &&
+          isValidDriveTestReportRow(incoming(), driveId) &&
+          existing().ownerId == driveId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isDriveParentPresent(driveId) &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['rowColor', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'account',
+              'rowColor',
+              'buyer',
+              'season',
+              'sampling',
+              'poNo',
+              'styleName',
+              'pc5',
+              'colorwayCode',
+              'materialCode',
+              'mill',
+              'washColor',
+              'labName',
+              'garmentPackage',
+              'garmentReportNo',
+              'garmentTestResult',
+              'garmentReportDate',
+              'garmentReportRemarks',
+              'fabricPackage',
+              'fabricTestNo',
+              'fabricTestResult',
+              'fabricReportRemarks',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(driveId) &&
+          isValidId(reportId) &&
+          existing().ownerId == driveId &&
+          existing().workspaceId == driveId &&
+          isDriveParentPresent(driveId);
+      }
+
+      // Append-only History Audit Trail
+      match /history/{eventId} {
+        allow get: if isValidId(driveId) &&
+          isValidId(eventId) &&
+          (resource == null || existing().driveId == driveId) &&
+          isDriveParentPresent(driveId);
+
+        allow list: if isValidId(driveId) &&
+          resource.data.driveId == driveId &&
+          isDriveParentPresent(driveId);
+
+        allow create: if isValidId(driveId) &&
+          isValidId(eventId) &&
+          isValidDriveHistoryEvent(incoming(), driveId) &&
+          incoming().createdAt == request.time &&
+          isDriveParentPresent(driveId);
+
+        allow update: if false;
+
+        allow delete: if isValidId(driveId) &&
+          isValidId(eventId) &&
+          existing().driveId == driveId &&
+          isDriveParentPresent(driveId);
       }
     }
   }

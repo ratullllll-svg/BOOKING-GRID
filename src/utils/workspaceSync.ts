@@ -4,6 +4,9 @@ import type {
   EntityType,
   FabricBulkSettings,
   FabricRow,
+  HistoryAction,
+  HistoryEvent,
+  HistorySection,
   PageId,
   ReceivingQuality,
   RowColor,
@@ -31,6 +34,7 @@ export interface PersistedWorkspace {
   testReportExtraCols: Record<TestReportAccount, string[]>;
   fabricBulk: FabricBulkSettings;
   deletedIds: DeletedRecordTombstones;
+  historyEvents: HistoryEvent[];
   hasUserChanges: boolean;
   savedAt?: number;
 }
@@ -55,7 +59,26 @@ export const EMPTY_TOMBSTONES: DeletedRecordTombstones = {
   testReports: [],
 };
 
-const VALID_PAGES: PageId[] = ['trims', 'fabric', 'summary', 'testReports'];
+const VALID_PAGES: PageId[] = ['trims', 'fabric', 'summary', 'testReports', 'history'];
+const VALID_HISTORY_SECTIONS: HistorySection[] = [
+  'Fabric',
+  'Trims',
+  'Summary',
+  'Test Reports',
+  'Import',
+  'Cloud Sync',
+  'Workspace',
+];
+const VALID_HISTORY_ACTIONS: HistoryAction[] = [
+  'Added',
+  'Edited',
+  'Deleted',
+  'Inhouse',
+  'Imported',
+  'Synced',
+  'Bulk Edit',
+  'Restored',
+];
 const VALID_ACCOUNTS: TestReportAccount[] = ["Levi's", 'Orbico', 'Liverpool'];
 const VALID_COLORS: RowColor[] = ['default', 'green', 'red'];
 const VALID_QUALITIES: ReceivingQuality[] = [
@@ -77,6 +100,18 @@ const VALID_TEST_RESULTS: TestResultOption[] = [
   'PENDING',
   'FAIL BUT REPORT NOT PUBLISHED',
 ];
+
+export const MAX_HISTORY_EVENTS = 500;
+
+export function makeNamedDriveId(rawName: string): string {
+  const slug = String(rawName ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 100);
+  return slug ? `drive_${slug}` : 'drive_default';
+}
 
 function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
@@ -362,6 +397,172 @@ export function normalizeFabricBulk(
   };
 }
 
+export function normalizeHistoryEvent(
+  raw: unknown,
+  index = 0,
+  usedIds?: Set<string>
+): HistoryEvent | null {
+  if (!isRecord(raw)) return null;
+  let id = sanitizeRowDocId(raw.id, 'hist', index);
+  if (usedIds) {
+    while (usedIds.has(id)) {
+      id = `${id.slice(0, 118)}_${index}`;
+      index++;
+    }
+    usedIds.add(id);
+  }
+  const rawSection = cleanStr(raw.section, 'Workspace') as HistorySection;
+  const section: HistorySection = VALID_HISTORY_SECTIONS.includes(rawSection)
+    ? rawSection
+    : 'Workspace';
+  const rawAction = cleanStr(raw.action, 'Edited') as HistoryAction;
+  const action: HistoryAction = VALID_HISTORY_ACTIONS.includes(rawAction) ? rawAction : 'Edited';
+
+  return {
+    id,
+    timestampIso: cleanTrimmedStr(raw.timestampIso, new Date().toISOString()),
+    actorName: cleanTrimmedStr(raw.actorName, 'User').slice(0, 80),
+    section,
+    action,
+    target: cleanStr(raw.target).slice(0, 160),
+    details: cleanStr(raw.details).slice(0, 400),
+  };
+}
+
+export function mergeHistoryEvents(
+  localEvents: HistoryEvent[],
+  cloudEvents: HistoryEvent[],
+  maxCount = MAX_HISTORY_EVENTS
+): {
+  merged: HistoryEvent[];
+  idsToUpload: string[];
+} {
+  const byId = new Map<string, HistoryEvent>();
+  const cloudIdSet = new Set<string>();
+  for (const ev of cloudEvents) {
+    byId.set(ev.id, ev);
+    cloudIdSet.add(ev.id);
+  }
+  const idsToUpload: string[] = [];
+  for (const ev of localEvents) {
+    if (!byId.has(ev.id)) {
+      byId.set(ev.id, ev);
+      idsToUpload.push(ev.id);
+    } else {
+      byId.set(ev.id, ev);
+    }
+  }
+  const merged = Array.from(byId.values())
+    .sort((a, b) => b.timestampIso.localeCompare(a.timestampIso))
+    .slice(0, maxCount);
+  const keptIds = new Set(merged.map((e) => e.id));
+  return {
+    merged,
+    idsToUpload: idsToUpload.filter((id) => keptIds.has(id)),
+  };
+}
+
+export interface HistoryCoalesceState {
+  key: string;
+  eventId: string;
+  beforeValue: string;
+  updatedAtMs: number;
+}
+
+export function upsertCoalescedHistoryEvent(
+  events: HistoryEvent[],
+  params: {
+    id: string;
+    timestampIso: string;
+    nowMs: number;
+    actorName: string;
+    section: HistorySection;
+    action: HistoryAction;
+    target: string;
+    fieldLabel?: string;
+    beforeValue?: string;
+    afterValue?: string;
+    details?: string;
+    coalesceKey?: string;
+    coalesceWindowMs?: number;
+  },
+  prevCoalesce: HistoryCoalesceState | null
+): {
+  events: HistoryEvent[];
+  writtenEvent: HistoryEvent;
+  nextCoalesce: HistoryCoalesceState | null;
+} {
+  const windowMs = params.coalesceWindowMs ?? 4000;
+  const actor = cleanTrimmedStr(params.actorName, 'User').slice(0, 80);
+  const target = cleanStr(params.target).slice(0, 160);
+
+  if (
+    params.coalesceKey &&
+    prevCoalesce &&
+    prevCoalesce.key === params.coalesceKey &&
+    params.nowMs - prevCoalesce.updatedAtMs <= windowMs
+  ) {
+    const existingIdx = events.findIndex((e) => e.id === prevCoalesce.eventId);
+    if (existingIdx !== -1) {
+      const updatedDetails = params.fieldLabel
+        ? `${params.fieldLabel}: "${prevCoalesce.beforeValue || '—'}" → "${params.afterValue || '—'}"`
+        : cleanStr(params.details).slice(0, 400);
+      const updatedEvent: HistoryEvent = {
+        ...events[existingIdx],
+        timestampIso: params.timestampIso,
+        actorName: actor,
+        target,
+        details: updatedDetails.slice(0, 400),
+      };
+      const nextList = [updatedEvent, ...events.filter((_, i) => i !== existingIdx)].slice(
+        0,
+        MAX_HISTORY_EVENTS
+      );
+      return {
+        events: nextList,
+        writtenEvent: updatedEvent,
+        nextCoalesce: {
+          key: params.coalesceKey,
+          eventId: updatedEvent.id,
+          beforeValue: prevCoalesce.beforeValue,
+          updatedAtMs: params.nowMs,
+        },
+      };
+    }
+  }
+
+  const computedDetails = params.details
+    ? params.details
+    : params.fieldLabel
+      ? `${params.fieldLabel}: "${params.beforeValue || '—'}" → "${params.afterValue || '—'}"`
+      : `${params.action} ${target}`;
+
+  const writtenEvent: HistoryEvent = {
+    id: sanitizeRowDocId(params.id, 'hist', 0),
+    timestampIso: params.timestampIso,
+    actorName: actor,
+    section: params.section,
+    action: params.action,
+    target,
+    details: cleanStr(computedDetails).slice(0, 400),
+  };
+
+  const nextCoalesce: HistoryCoalesceState | null = params.coalesceKey
+    ? {
+        key: params.coalesceKey,
+        eventId: writtenEvent.id,
+        beforeValue: params.beforeValue ?? '',
+        updatedAtMs: params.nowMs,
+      }
+    : null;
+
+  return {
+    events: [writtenEvent, ...events].slice(0, MAX_HISTORY_EVENTS),
+    writtenEvent,
+    nextCoalesce,
+  };
+}
+
 export function sanitizePersistedWorkspace(
   raw: unknown,
   demoFactory: () => DemoDataBundle,
@@ -382,6 +583,7 @@ export function sanitizePersistedWorkspace(
       testReportExtraCols: { "Levi's": [], Orbico: [], Liverpool: [] },
       fabricBulk: defaultBulk,
       deletedIds: { fabric: [], trims: [], testReports: [] },
+      historyEvents: [],
       hasUserChanges: false,
     };
   }
@@ -439,6 +641,15 @@ export function sanitizePersistedWorkspace(
     ? rawAcct
     : "Levi's";
 
+  const usedHistoryIds = new Set<string>();
+  const historyEvents = Array.isArray(raw.historyEvents)
+    ? raw.historyEvents
+        .map((h, i) => normalizeHistoryEvent(h, i, usedHistoryIds))
+        .filter((h): h is HistoryEvent => h !== null)
+        .sort((a, b) => b.timestampIso.localeCompare(a.timestampIso))
+        .slice(0, MAX_HISTORY_EVENTS)
+    : [];
+
   return {
     activePage,
     activeTestAccount,
@@ -454,6 +665,7 @@ export function sanitizePersistedWorkspace(
     testReportExtraCols,
     fabricBulk: normalizeFabricBulk(raw.fabricBulk, savedReceiverName),
     deletedIds,
+    historyEvents,
     hasUserChanges: typeof raw.hasUserChanges === 'boolean' ? raw.hasUserChanges : true,
     savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : undefined,
   };
@@ -468,6 +680,7 @@ export interface CloudWorkspaceInput {
   testReportRows: TestReportRow[];
   supplierProfiles: Record<string, EntityProfile>;
   millProfiles: Record<string, EntityProfile>;
+  historyEvents?: HistoryEvent[];
 }
 
 export interface LocalWorkspaceForMerge {
@@ -479,6 +692,7 @@ export interface LocalWorkspaceForMerge {
   supplierProfiles: Record<string, EntityProfile>;
   millProfiles: Record<string, EntityProfile>;
   deletedIds: DeletedRecordTombstones;
+  historyEvents?: HistoryEvent[];
   hasUserChanges: boolean;
 }
 
@@ -490,11 +704,13 @@ export interface MergedWorkspaceResult {
   testReportRows: TestReportRow[];
   supplierProfiles: Record<string, EntityProfile>;
   millProfiles: Record<string, EntityProfile>;
+  historyEvents: HistoryEvent[];
   fabricIdsToUpload: string[];
   trimsIdsToUpload: string[];
   testReportIdsToUpload: string[];
   supplierProfileKeysToUpload: string[];
   millProfileKeysToUpload: string[];
+  historyIdsToUpload: string[];
   fabricIdsToDelete: string[];
   trimsIdsToDelete: string[];
   testReportIdsToDelete: string[];
@@ -671,6 +887,11 @@ export function mergeWorkspaceState(
   const activePage = preferCloudOnFreshDevice && cloud.activePage ? cloud.activePage : local.activePage;
   const fabricBulk = preferCloudOnFreshDevice && cloud.fabricBulk ? cloud.fabricBulk : local.fabricBulk;
 
+  const historyMerge = mergeHistoryEvents(
+    local.historyEvents ?? [],
+    cloud.historyEvents ?? []
+  );
+
   return {
     activePage,
     fabricBulk,
@@ -679,11 +900,13 @@ export function mergeWorkspaceState(
     testReportRows: testMerge.mergedRows,
     supplierProfiles: supMerge.merged,
     millProfiles: millMerge.merged,
+    historyEvents: historyMerge.merged,
     fabricIdsToUpload: fabricMerge.idsToUpload,
     trimsIdsToUpload: trimsMerge.idsToUpload,
     testReportIdsToUpload: testMerge.idsToUpload,
     supplierProfileKeysToUpload: supMerge.keysToUpload,
     millProfileKeysToUpload: millMerge.keysToUpload,
+    historyIdsToUpload: historyMerge.idsToUpload,
     fabricIdsToDelete: fabricMerge.idsToDelete,
     trimsIdsToDelete: trimsMerge.idsToDelete,
     testReportIdsToDelete: testMerge.idsToDelete,
