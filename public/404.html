@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MERCHGRID — Redirecting...</title>
+    <script>
+      (function () {
+        var path = window.location.pathname || '/';
+        var parts = path.split('/').filter(Boolean);
+        // Preserve GitHub Pages project base segment (e.g. /BOOKING-GRID/) when present
+        var target =
+          window.location.hostname.endsWith('github.io') && parts.length > 0
+            ? '/' + parts[0] + '/'
+            : '/';
+        window.location.replace(target + window.location.search + window.location.hash);
+      })();
+    </script>
+  </head>
+  <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#eef4fc;font-family:system-ui,sans-serif;color:#0b1220;">
+    <p style="font-size:14px;">Redirecting to MERCHGRID...</p>
+  </body>
+</html>

@@ -21,9 +21,133 @@
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100vh;
+        background: linear-gradient(155deg, #eef4fc 0%, #e4ecf8 48%, #edf2fa 100%);
+        color: #0b1220;
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      }
+      #boot-fallback {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      #boot-fallback .card {
+        max-width: 440px;
+        width: 100%;
+        background: rgba(255, 255, 255, 0.96);
+        border: 1px solid #cbd5e1;
+        border-radius: 20px;
+        padding: 24px;
+        box-shadow: 0 20px 48px -14px rgba(15, 23, 42, 0.18);
+      }
+      #boot-fallback h1 {
+        margin: 0 0 8px;
+        font-size: 16px;
+        font-weight: 700;
+      }
+      #boot-fallback p {
+        margin: 0 0 14px;
+        font-size: 13px;
+        line-height: 1.5;
+        color: #475569;
+      }
+      #boot-fallback button {
+        background: #0f172a;
+        color: #ffffff;
+        border: none;
+        border-radius: 9999px;
+        padding: 8px 18px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <div id="boot-fallback">
+        <div class="card">
+          <h1>JavaScript Required</h1>
+          <p>Please enable JavaScript in your browser to load MERCHGRID.</p>
+        </div>
+      </div>
+    </noscript>
+    <script>
+      (function () {
+        var failedAsset = '';
+        function showFallback(reason) {
+          if (window.__MERCHGRID_MOUNTED__) return;
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0) return;
+          var wrap = document.createElement('div');
+          wrap.id = 'boot-fallback';
+          var card = document.createElement('div');
+          card.className = 'card';
+          var h = document.createElement('h1');
+          h.textContent = 'MERCHGRID could not finish loading';
+          var p = document.createElement('p');
+          p.textContent = reason;
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Reload App';
+          btn.onclick = function () {
+            try {
+              sessionStorage.removeItem('merchgrid_chunk_reload_at');
+            } catch (e) {}
+            window.location.reload();
+          };
+          card.appendChild(h);
+          card.appendChild(p);
+          card.appendChild(btn);
+          wrap.appendChild(card);
+          root.appendChild(wrap);
+        }
+
+        window.addEventListener(
+          'error',
+          function (e) {
+            if (window.__MERCHGRID_MOUNTED__) return;
+            var t = e && e.target;
+            if (t && (t.tagName === 'SCRIPT' || (t.tagName === 'LINK' && t.rel === 'stylesheet'))) {
+              failedAsset = t.src || t.href || 'app bundle';
+              if (failedAsset.indexOf('fonts.googleapis.com') !== -1 || failedAsset.indexOf('fonts.gstatic.com') !== -1) {
+                return;
+              }
+              if (failedAsset.indexOf('/src/main.tsx') !== -1) {
+                showFallback(
+                  'This site is serving raw source files instead of the built app. In GitHub Settings -> Pages, set Source to "GitHub Actions" and re-run the deploy workflow.'
+                );
+              } else {
+                showFallback(
+                  'A required file failed to load (' +
+                    failedAsset.split('/').pop() +
+                    '). Reload to fetch the latest version.'
+                );
+              }
+            }
+          },
+          true
+        );
+
+        window.setTimeout(function () {
+          if (!window.__MERCHGRID_MOUNTED__) {
+            var msg = failedAsset
+              ? 'A required file failed to load (' + failedAsset.split('/').pop() + '). Click Reload App to retry.'
+              : 'The app is taking longer than expected to start. If hosted on GitHub Pages, make sure Settings -> Pages uses Source: "GitHub Actions".';
+            showFallback(msg);
+          }
+        }, 6000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

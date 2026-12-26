@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getFirestore,
   limit,
   query,
   serverTimestamp,
@@ -36,7 +37,6 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestoreInstance();
 export const auth = getAuth(app);
 
-import { getFirestore } from 'firebase/firestore';
 function getFirestoreInstance() {
   return getFirestore(app, firebaseConfig.firestoreDatabaseId);
 }
