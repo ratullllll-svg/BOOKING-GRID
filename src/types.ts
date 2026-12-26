@@ -1,11 +1,49 @@
-export type PageId = 'trims' | 'fabric' | 'summary';
+export type PageId = 'trims' | 'fabric' | 'summary' | 'testReports';
 export type RowColor = 'default' | 'green' | 'red';
 export type EntityType = 'supplier' | 'mill';
-export type TrimsViewMode = 'supplier_cat' | 'supplier' | 'flat';
-export type FabricViewMode = 'mill' | 'flat';
+export type TrimsViewMode = 'supplier_cat' | 'supplier' | 'buyer_season_sampling' | 'flat';
+export type FabricViewMode = 'mill' | 'buyer_season_sampling' | 'flat';
+export type TestReportViewMode = 'buyer_season_sampling' | 'flat';
 export type SummaryFilterType = 'ALL' | 'trims' | 'fabric';
 export type SummaryKpiFilter = 'ALL' | 'inhouse' | 'pending' | 'alerts';
+export type SummaryViewMode = 'season_buyer' | 'separated' | 'combined';
 export type RightPanelTab = 'inDate' | 'pi' | 'docs' | 'analyzer';
+
+export type TestReportAccount = "Levi's" | 'Orbico' | 'Liverpool';
+export type TestPackageOption = '' | 'FULL TEST' | 'PARTIAL TEST';
+export type TestResultOption =
+  | ''
+  | 'ACCEPTED'
+  | 'REJECTED'
+  | 'PENDING'
+  | 'FAIL BUT REPORT NOT PUBLISHED';
+
+export interface TestReportRow {
+  id: string;
+  account: TestReportAccount;
+  rowColor: RowColor;
+  buyer: string;
+  season: string;
+  sampling: string;
+  poNo: string;
+  styleName: string;
+  pc5: string;
+  colorwayCode: string;
+  materialCode: string;
+  mill: string;
+  washColor: string;
+  labName: string;
+  garmentPackage: TestPackageOption;
+  garmentReportNo: string;
+  garmentTestResult: TestResultOption;
+  garmentReportDate: string;
+  garmentReportRemarks: string;
+  fabricPackage: TestPackageOption;
+  fabricTestNo: string;
+  fabricTestResult: TestResultOption;
+  fabricReportRemarks: string;
+  extraFields?: Record<string, string>;
+}
 
 export type ReceivingQuality =
   | 'Pass / OK'
@@ -24,6 +62,7 @@ export interface TrimsRow {
   rowColor: RowColor;
   season: string;
   buyer: string;
+  sampling: string;
   supplier: string;
   itemName: string;
   itemCode: string;
@@ -45,6 +84,7 @@ export interface FabricRow {
   rowColor: RowColor;
   season: string;
   buyer: string;
+  sampling: string;
   pc5: string;
   colorwayCode: string;
   gender: string;
@@ -95,6 +135,7 @@ export interface FilterState {
   global: string;
   season: string;
   buyer: string;
+  sampling: string;
   entity: string;
   category: string;
   rowColor: string;
@@ -113,6 +154,8 @@ export interface RightPanelState {
   entityType: EntityType;
   entityName: string;
   activeTab: RightPanelTab;
+  season?: string;
+  buyer?: string;
 }
 
 export interface MillInhouseStats {
@@ -142,12 +185,34 @@ export interface AlertItem {
 }
 
 export interface SummaryEntity {
+  key: string;
+  baseKey: string;
   type: 'trims' | 'fabric';
   entityType: EntityType;
   name: string;
+  season: string;
+  buyer: string;
+  seasons: string[];
+  buyers: string[];
+  samplings: string[];
+  rowCount: number;
+  totalBookQty: number;
+  totalRecQty: number;
+  qtyUnit: string;
   item: string;
   piNo: string;
+  piValue: number;
+  piStatus: PiStatus;
+  piEbsStatus: PiEbsStatus;
+  docsShared: DocsSharedStatus;
+  bookingDate: string;
+  estReadyDate: string;
+  actReadyDate: string;
   readyDate: string;
+  pickupDate: string;
+  eta: string;
+  inhouseDate: string;
+  reqMade: boolean;
   inhouseStatusText: string;
   inhouseSubText: string;
   isInhouse: boolean;
@@ -170,18 +235,45 @@ export interface AttachmentBlob {
   dataUrl: string;
 }
 
-export type ImportTargetType = 'fabric' | 'trims' | 'trimchart';
+export type ImportTargetType = 'fabric' | 'trims' | 'trimchart' | 'testReports';
 export type ImportMergeMode = 'append' | 'replace';
+
+export interface ParsedExcelSheet {
+  name: string;
+  headers: string[];
+  rows: Record<string, string>[];
+}
+
+export interface ImportRowAssignment {
+  buyer: string;
+  season: string;
+  sampling: string;
+}
+
+export interface ImportConfirmOptions {
+  target: ImportTargetType;
+  mergeMode: ImportMergeMode;
+  allowedSections: string[];
+  defaultBuyer: string;
+  defaultSeason: string;
+  defaultSampling: string;
+  rowAssignments: ImportRowAssignment[];
+  testReportFallbackAccount?: TestReportAccount;
+}
 
 export interface PendingImportData {
   fileName: string;
   headers: string[];
   rows: Record<string, string>[];
+  sheets?: ParsedExcelSheet[];
   detectedType: ImportTargetType;
+  initialMergeMode?: ImportMergeMode;
 }
 
 export interface ToastMessage {
   id: string;
   message: string;
   type: 'info' | 'success' | 'error' | 'warn';
+  actionLabel?: string;
+  onAction?: () => void;
 }

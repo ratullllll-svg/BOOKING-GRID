@@ -1,7 +1,7 @@
 import React from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Download, X } from 'lucide-react';
 import type { AttachmentBlob } from '../types';
+import { GlassModal } from './GlassModal';
 
 interface AttachmentPreviewModalProps {
   open: boolean;
@@ -11,13 +11,6 @@ interface AttachmentPreviewModalProps {
   onClose: () => void;
 }
 
-const APPLE_SPRING = {
-  type: 'spring' as const,
-  stiffness: 400,
-  damping: 32,
-  mass: 0.85,
-};
-
 export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
   open,
   title,
@@ -25,37 +18,15 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
   blob,
   onClose,
 }) => {
-  const prefersReducedMotion = useReducedMotion();
-
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Document Preview"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-center justify-center p-4"
-        >
-          <motion.div
-            initial={
-              prefersReducedMotion
-                ? { opacity: 1 }
-                : { opacity: 0, scale: 0.95, y: 12 }
-            }
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : { opacity: 0, scale: 0.96, y: 8 }
-            }
-            transition={prefersReducedMotion ? { duration: 0.01 } : APPLE_SPRING}
-            className="liquid-glass-strong rounded-[26px] max-w-4xl w-full h-[82vh] flex flex-col overflow-hidden"
-          >
-            <div className="px-5 py-3 border-b border-slate-900/8 flex items-center justify-between bg-white/45">
+    <GlassModal
+      open={open}
+      onClose={onClose}
+      ariaLabel="Document Preview"
+      maxWidthClass="max-w-4xl"
+      panelClassName="h-[82vh] flex flex-col"
+    >
+      <div className="px-5 py-3 border-b border-slate-900/8 flex items-center justify-between bg-white/45">
               <span className="text-xs font-mono font-bold text-slate-800 truncate">{title}</span>
               <div className="flex items-center gap-2">
                 {blob?.dataUrl && (
@@ -111,9 +82,6 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
                 </div>
               )}
             </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    </GlassModal>
   );
 };

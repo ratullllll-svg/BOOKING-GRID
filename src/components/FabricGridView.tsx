@@ -1,5 +1,4 @@
-import React, { useMemo } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import React, { memo, useMemo } from 'react';
 import {
   BellRing,
   Calendar,
@@ -12,7 +11,9 @@ import {
   Receipt,
   RotateCcw,
   Trash2,
+  X,
 } from 'lucide-react';
+import { DEFAULT_BUYERS, DEFAULT_SAMPLINGS, DEFAULT_SEASONS } from '../data/demoData';
 import type {
   EntityProfile,
   FabricBulkSettings,
@@ -26,7 +27,9 @@ import {
   getEntityAlerts,
   getMillInhouseStats,
   getQualityClass,
+  groupRowsByBuyerSeasonSampling,
 } from '../utils/merchLogic';
+import { BuyerSeasonSamplingBar } from './BuyerSeasonSamplingBar';
 
 interface FabricGridViewProps {
   allRows: FabricRow[];
@@ -46,16 +49,28 @@ interface FabricGridViewProps {
   selectedIds: string[];
   onToggleRowSelect: (rowId: string, checked: boolean) => void;
   onToggleMillSelect: (millName: string, checked: boolean) => void;
+  onToggleGroupSelect: (rowIds: string[], checked: boolean) => void;
   onToggleSelectAll: (checked: boolean) => void;
+  onSelectAllVisibleOnly: () => void;
   onClearSelection: () => void;
   onApplyBulkSelected: () => void;
   onClearInhouseSelected: () => void;
+  onDeleteSelected: () => void;
+  onDeleteAllVisible: () => void;
   onToggleQuickInhouse: (rowId: string, checked: boolean) => void;
   onUpdateCell: <K extends keyof FabricRow>(rowId: string, field: K, value: FabricRow[K]) => void;
   onCycleFlag: (rowId: string) => void;
   onAddRowForMill: (millName: string) => void;
+  onAddRowForSection: (buyer: string, season: string, sampling: string) => void;
   onDeleteRow: (rowId: string) => void;
   onOpenRightPanel: (millName: string, tab: RightPanelTab) => void;
+  selectedBuyer: string;
+  selectedSeason: string;
+  selectedSampling: string;
+  onSelectBuyer: (buyer: string) => void;
+  onSelectSeason: (season: string) => void;
+  onSelectSampling: (sampling: string) => void;
+  onClearSectionFilters: () => void;
 }
 
 const QUALITY_OPTIONS: ReceivingQuality[] = [
@@ -66,88 +81,40 @@ const QUALITY_OPTIONS: ReceivingQuality[] = [
   'Reject',
 ];
 
-export const FabricGridView: React.FC<FabricGridViewProps> = ({
-  allRows,
-  filteredRows,
-  millProfiles,
-  supplierProfiles,
-  viewMode,
-  onChangeViewMode,
-  collapsedGroups,
-  onToggleGroup,
-  onToggleAllGroups,
-  showColFilters,
-  colFilters,
-  onColFilterChange,
-  bulk,
-  onUpdateBulk,
-  selectedIds,
-  onToggleRowSelect,
-  onToggleMillSelect,
-  onToggleSelectAll,
-  onClearSelection,
-  onApplyBulkSelected,
-  onClearInhouseSelected,
-  onToggleQuickInhouse,
-  onUpdateCell,
-  onCycleFlag,
-  onAddRowForMill,
-  onDeleteRow,
-  onOpenRightPanel,
-}) => {
-  const prefersReducedMotion = useReducedMotion();
-  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const hasSelection = selectedIds.length > 0;
-  const allVisibleSelected =
-    filteredRows.length > 0 && filteredRows.every((r) => selectedSet.has(r.id));
+const autoCellWidth = (
+  val: string | number | undefined | null,
+  minChars: number = 10,
+  maxChars: number = 48
+): React.CSSProperties => {
+  const str = String(val ?? '').trim();
+  const ch = Math.min(Math.max(str.length + 4, minChars), maxChars);
+  return { minWidth: `${ch}ch` };
+};
 
-  const totals = useMemo(() => {
-    let inhouse = 0;
-    let book = 0;
-    let rec = 0;
-    for (const r of filteredRows) {
-      if (r.inhouseDate) inhouse++;
-      book += Number(r.bookingQty) || 0;
-      rec += Number(r.receivingQty) || 0;
-    }
-    return { inhouse, book, rec };
-  }, [filteredRows]);
+interface FabricGridRowProps {
+  row: FabricRow;
+  isSelected: boolean;
+  viewMode: FabricViewMode;
+  onToggleRowSelect: (rowId: string, checked: boolean) => void;
+  onToggleQuickInhouse: (rowId: string, checked: boolean) => void;
+  onUpdateCell: <K extends keyof FabricRow>(rowId: string, field: K, value: FabricRow[K]) => void;
+  onCycleFlag: (rowId: string) => void;
+  onDeleteRow: (rowId: string) => void;
+  onOpenRightPanel: (millName: string, tab: RightPanelTab) => void;
+}
 
-  const groupedByMill = useMemo(() => {
-    const map: Record<string, FabricRow[]> = {};
-    for (const r of filteredRows) {
-      const m = (r.mill || 'Unassigned Mill').trim();
-      if (!map[m]) map[m] = [];
-      map[m].push(r);
-    }
-    return Object.keys(map)
-      .sort()
-      .map((millName) => ({ millName, rows: map[millName] }));
-  }, [filteredRows]);
-
-  const renderColFilter = (key: string) => (
-    <input
-      type="text"
-      aria-label={`Filter ${key}`}
-      value={colFilters[key] || ''}
-      onChange={(e) => onColFilterChange(key, e.target.value)}
-      placeholder="Filter..."
-      className="w-full px-1.5 py-0.5 text-[11px] bg-white border border-slate-300 rounded font-normal focus:outline-none focus:border-blue-500"
-    />
-  );
-
-  const autoCellWidth = (
-    val: string | number | undefined | null,
-    minChars: number = 10,
-    maxChars: number = 48
-  ): React.CSSProperties => {
-    const str = String(val ?? '').trim();
-    const ch = Math.min(Math.max(str.length + 4, minChars), maxChars);
-    return { minWidth: `${ch}ch` };
-  };
-
-  const renderRow = (r: FabricRow) => {
-    const isSelected = selectedSet.has(r.id);
+const FabricGridRow = memo<FabricGridRowProps>(
+  ({
+    row: r,
+    isSelected,
+    viewMode,
+    onToggleRowSelect,
+    onToggleQuickInhouse,
+    onUpdateCell,
+    onCycleFlag,
+    onDeleteRow,
+    onOpenRightPanel,
+  }) => {
     const isInhouse = Boolean(r.inhouseDate);
     const rowCls =
       (r.rowColor === 'red'
@@ -209,6 +176,42 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
             onClick={() => onCycleFlag(r.id)}
             title="Cycle Row Flag"
             className={`w-3 h-3 rounded-full border ${dotCls} cursor-pointer inline-block`}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            list="fabric-buyer-opts"
+            aria-label={`Buyer for ${rowTag}`}
+            title={r.buyer}
+            style={autoCellWidth(r.buyer, 11)}
+            className="cell-input font-semibold"
+            value={r.buyer}
+            onChange={(e) => onUpdateCell(r.id, 'buyer', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            list="fabric-season-opts"
+            aria-label={`Season for ${rowTag}`}
+            title={r.season}
+            style={autoCellWidth(r.season, 10)}
+            className="cell-input font-medium"
+            value={r.season}
+            onChange={(e) => onUpdateCell(r.id, 'season', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            list="fabric-sampling-opts"
+            aria-label={`Sampling stage for ${rowTag}`}
+            title={r.sampling}
+            style={autoCellWidth(r.sampling, 11)}
+            className="cell-input font-medium text-[#005bb5]"
+            value={r.sampling}
+            onChange={(e) => onUpdateCell(r.id, 'sampling', e.target.value)}
           />
         </td>
         <td className="grid-cell">
@@ -445,17 +448,124 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
         </td>
       </tr>
     );
-  };
+  }
+);
+
+export const FabricGridView: React.FC<FabricGridViewProps> = ({
+  allRows,
+  filteredRows,
+  millProfiles,
+  supplierProfiles,
+  viewMode,
+  onChangeViewMode,
+  collapsedGroups,
+  onToggleGroup,
+  onToggleAllGroups,
+  showColFilters,
+  colFilters,
+  onColFilterChange,
+  bulk,
+  onUpdateBulk,
+  selectedIds,
+  onToggleRowSelect,
+  onToggleMillSelect,
+  onToggleGroupSelect,
+  onToggleSelectAll,
+  onSelectAllVisibleOnly,
+  onClearSelection,
+  onApplyBulkSelected,
+  onClearInhouseSelected,
+  onDeleteSelected,
+  onDeleteAllVisible,
+  onToggleQuickInhouse,
+  onUpdateCell,
+  onCycleFlag,
+  onAddRowForMill,
+  onAddRowForSection,
+  onDeleteRow,
+  onOpenRightPanel,
+  selectedBuyer,
+  selectedSeason,
+  selectedSampling,
+  onSelectBuyer,
+  onSelectSeason,
+  onSelectSampling,
+  onClearSectionFilters,
+}) => {
+  const [confirmDeleteAll, setConfirmDeleteAll] = React.useState(false);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const hasSelection = selectedIds.length > 0;
+  const allVisibleSelected =
+    filteredRows.length > 0 && filteredRows.every((r) => selectedSet.has(r.id));
+
+  React.useEffect(() => {
+    if (filteredRows.length === 0) setConfirmDeleteAll(false);
+  }, [filteredRows.length]);
+
+  const totals = useMemo(() => {
+    let inhouse = 0;
+    let book = 0;
+    let rec = 0;
+    for (const r of filteredRows) {
+      if (r.inhouseDate) inhouse++;
+      book += Number(r.bookingQty) || 0;
+      rec += Number(r.receivingQty) || 0;
+    }
+    return { inhouse, book, rec };
+  }, [filteredRows]);
+
+  const groupedByMill = useMemo(() => {
+    const map: Record<string, FabricRow[]> = {};
+    for (const r of filteredRows) {
+      const m = (r.mill || 'Unassigned Mill').trim();
+      if (!map[m]) map[m] = [];
+      map[m].push(r);
+    }
+    return Object.keys(map)
+      .sort()
+      .map((millName) => ({ millName, rows: map[millName] }));
+  }, [filteredRows]);
+
+  const groupedBySection = useMemo(
+    () => groupRowsByBuyerSeasonSampling(filteredRows),
+    [filteredRows]
+  );
+
+  const millMetaMap = useMemo(() => {
+    const out: Record<
+      string,
+      { stats: ReturnType<typeof getMillInhouseStats>; alerts: ReturnType<typeof getEntityAlerts> }
+    > = {};
+    for (const { millName } of groupedByMill) {
+      out[millName] = {
+        stats: getMillInhouseStats(allRows, millName),
+        alerts: getEntityAlerts('mill', millName, supplierProfiles, millProfiles, allRows),
+      };
+    }
+    return out;
+  }, [groupedByMill, allRows, supplierProfiles, millProfiles]);
+
+  const renderColFilter = (key: string) => (
+    <input
+      type="text"
+      aria-label={`Filter ${key}`}
+      value={colFilters[key] || ''}
+      onChange={(e) => onColFilterChange(key, e.target.value)}
+      placeholder="Filter..."
+      className="w-full px-1.5 py-0.5 text-[11px] bg-white border border-slate-300 rounded font-normal focus:outline-none focus:border-blue-500"
+    />
+  );
 
   return (
     <>
       {/* Page Sub-Bar */}
-      <div className="bg-white/60 backdrop-blur-md border-b border-slate-900/8 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="liquid-glass-track flex items-center p-0.5 rounded-full text-[11px] font-semibold">
+      <div className="bg-white/85 border-b border-slate-900/8 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
+          <div className="liquid-glass-track flex items-center p-0.5 rounded-full text-[11px] font-semibold max-w-full overflow-x-auto thin-scroll">
             {(
               [
                 { id: 'mill', label: 'By Mill' },
+                { id: 'buyer_season_sampling', label: 'Buyer · Season · Sampling' },
                 { id: 'flat', label: 'Flat Grid' },
               ] as const
             ).map((opt) => {
@@ -465,18 +575,13 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeViewMode(opt.id)}
-                  className={`relative px-3 py-1 rounded-full cursor-pointer transition-colors ${
+                  className={`relative px-3 py-1 rounded-full cursor-pointer whitespace-nowrap transition-colors ${
                     active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {active && (
-                    <motion.span
-                      layoutId="fabricViewLens"
-                      transition={
-                        prefersReducedMotion
-                          ? { duration: 0 }
-                          : { type: 'spring', stiffness: 480, damping: 36 }
-                      }
+                    <span
+                      aria-hidden="true"
                       className="liquid-glass-lens absolute inset-0 rounded-full"
                     />
                   )}
@@ -486,7 +591,7 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
             })}
           </div>
 
-          {viewMode === 'mill' && (
+          {viewMode !== 'flat' && (
             <div className="flex items-center gap-2 text-[11px]">
               <button
                 type="button"
@@ -532,6 +637,17 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
         </div>
       </div>
 
+      <BuyerSeasonSamplingBar
+        rows={allRows}
+        selectedBuyer={selectedBuyer}
+        selectedSeason={selectedSeason}
+        selectedSampling={selectedSampling}
+        onSelectBuyer={onSelectBuyer}
+        onSelectSeason={onSelectSeason}
+        onSelectSampling={onSelectSampling}
+        onClearSection={onClearSectionFilters}
+      />
+
       {/* Bulk Auto-Fill Inhouse Bar */}
       <div
         className={`border-b px-3.5 py-2 shrink-0 transition-all duration-200 ${
@@ -550,10 +666,30 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
               <CheckSquare className="w-3.5 h-3.5" />
               <span>{selectedIds.length} selected</span>
             </span>
-            {hasSelection && (
+            <button
+              type="button"
+              disabled={filteredRows.length === 0}
+              onClick={() => {
+                setConfirmDeleteAll(false);
+                if (allVisibleSelected) onClearSelection();
+                else onSelectAllVisibleOnly();
+              }}
+              aria-label={
+                allVisibleSelected
+                  ? 'Deselect all visible fabric rows'
+                  : `Select all ${filteredRows.length} visible fabric rows`
+              }
+              className="mac-btn-glass h-[27px] px-2.5 rounded-full disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-semibold text-slate-800 hover:text-[#005bb5] cursor-pointer whitespace-nowrap"
+            >
+              {allVisibleSelected ? 'Deselect All' : `Select All (${filteredRows.length})`}
+            </button>
+            {hasSelection && !allVisibleSelected && (
               <button
                 type="button"
-                onClick={onClearSelection}
+                onClick={() => {
+                  setConfirmDeleteAll(false);
+                  onClearSelection();
+                }}
                 className="text-[11px] font-semibold text-slate-600 hover:text-rose-600 cursor-pointer transition-colors"
               >
                 Clear
@@ -646,7 +782,7 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
             <span>Auto-fill on Check</span>
           </label>
 
-          <div className="flex items-center gap-1.5 ml-auto">
+          <div className="flex flex-wrap items-center gap-1.5 ml-auto">
             <button
               type="button"
               disabled={!hasSelection}
@@ -665,6 +801,58 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
               <RotateCcw className="w-3 h-3" />
               <span>Clear Inhouse</span>
             </button>
+            <button
+              type="button"
+              disabled={!hasSelection}
+              onClick={() => {
+                setConfirmDeleteAll(false);
+                onDeleteSelected();
+              }}
+              aria-label={`Delete ${selectedIds.length} selected fabric rows`}
+              className="h-[29px] px-3 rounded-full border border-rose-300 bg-rose-50 hover:bg-rose-600 hover:text-white hover:border-rose-600 text-rose-700 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-rose-50 disabled:hover:text-rose-700 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete Selected ({selectedIds.length})</span>
+            </button>
+            {confirmDeleteAll ? (
+              <div className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-300 rounded-full pl-2.5 pr-1 py-0.5">
+                <span className="text-[11px] font-bold text-rose-800 whitespace-nowrap">
+                  Delete all {filteredRows.length}?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteAll(false);
+                    onDeleteAllVisible();
+                  }}
+                  className="h-[24px] px-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  Confirm Delete
+                </button>
+                <button
+                  type="button"
+                  aria-label="Cancel delete all fabric rows"
+                  onClick={() => setConfirmDeleteAll(false)}
+                  className="h-[24px] w-[24px] rounded-full hover:bg-rose-200/70 text-rose-700 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={filteredRows.length === 0}
+                onClick={() => {
+                  onSelectAllVisibleOnly();
+                  setConfirmDeleteAll(true);
+                }}
+                aria-label={`Select all and delete all ${filteredRows.length} visible fabric rows`}
+                className="h-[29px] px-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Select All &amp; Delete</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -673,7 +861,7 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
       <div className="flex-1 overflow-auto thin-scroll relative">
         <table className="border-collapse w-max min-w-full text-xs">
           <thead className="sticky-thead">
-            <tr className="bg-slate-100/90 backdrop-blur-md text-[11px] font-semibold text-slate-700 border-b border-slate-300/80">
+            <tr className="bg-slate-100 text-[11px] font-semibold text-slate-700 border-b border-slate-300/80">
               <th className="border-r border-slate-300 px-2 py-2 text-center w-[34px]">
                 <input
                   type="checkbox"
@@ -686,6 +874,11 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
               </th>
               <th className="border-r border-slate-200 px-1.5 py-2 text-center min-w-[38px]">
                 Flag
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[100px]">Buyer</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[96px]">Season</th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[102px]">
+                Sampling
               </th>
               <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[112px]">PC5</th>
               <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[132px]">
@@ -738,6 +931,9 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
               <tr className="bg-slate-50 border-b border-slate-300">
                 <th className="border-r border-slate-200 p-1" />
                 <th className="border-r border-slate-200 p-1" />
+                <th className="border-r border-slate-200 p-1">{renderColFilter('buyer')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('season')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('sampling')}</th>
                 <th className="border-r border-slate-200 p-1">{renderColFilter('pc5')}</th>
                 <th className="border-r border-slate-200 p-1">{renderColFilter('colorwayCode')}</th>
                 <th className="border-r border-slate-200 p-1">{renderColFilter('gender')}</th>
@@ -769,31 +965,112 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           <tbody>
             {filteredRows.length === 0 ? (
               <tr>
-                <td colSpan={19} className="py-16 text-center text-slate-500 bg-white">
+                <td colSpan={22} className="py-16 text-center text-slate-500 bg-white">
                   No fabric rows match current filters.
                 </td>
               </tr>
             ) : viewMode === 'flat' ? (
-              filteredRows.map(renderRow)
+              filteredRows.map((r) => (
+                <FabricGridRow
+                  key={r.id}
+                  row={r}
+                  isSelected={selectedSet.has(r.id)}
+                  viewMode={viewMode}
+                  onToggleRowSelect={onToggleRowSelect}
+                  onToggleQuickInhouse={onToggleQuickInhouse}
+                  onUpdateCell={onUpdateCell}
+                  onCycleFlag={onCycleFlag}
+                  onDeleteRow={onDeleteRow}
+                  onOpenRightPanel={onOpenRightPanel}
+                />
+              ))
+            ) : viewMode === 'buyer_season_sampling' ? (
+              groupedBySection.map((group) => {
+                const collapsed = Boolean(collapsedGroups[group.key]);
+                const rowIds = group.rows.map((r) => r.id);
+                const allGroupSelected =
+                  group.rows.length > 0 && group.rows.every((r) => selectedSet.has(r.id));
+                const inhouseCount = group.rows.filter((r) => Boolean(r.inhouseDate)).length;
+                const bookQty = group.rows.reduce((s, r) => s + (Number(r.bookingQty) || 0), 0);
+                const recQty = group.rows.reduce((s, r) => s + (Number(r.receivingQty) || 0), 0);
+
+                return (
+                  <React.Fragment key={group.key}>
+                    <tr className="bg-slate-200/90 border-b border-slate-300/75">
+                      <td colSpan={22} className="p-0">
+                        <div className="sticky left-0 inline-flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select all rows in ${group.buyer} ${group.season} ${group.sampling}`}
+                            checked={allGroupSelected}
+                            onChange={(e) => onToggleGroupSelect(rowIds, e.target.checked)}
+                            className="rounded text-[#0071e3] cursor-pointer"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onToggleGroup(group.key)}
+                            className="flex items-center gap-1.5 font-bold text-xs text-slate-900 cursor-pointer"
+                          >
+                            {collapsed ? (
+                              <ChevronRight className="w-3.5 h-3.5 text-slate-600" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5 text-slate-600" />
+                            )}
+                            <span>{group.buyer}</span>
+                            <span className="text-slate-400">›</span>
+                            <span className="text-slate-800">{group.season}</span>
+                            <span className="text-slate-400">›</span>
+                            <span className="px-2 py-0.5 rounded-full bg-blue-100 text-[#005bb5] text-[11px]">
+                              {group.sampling}
+                            </span>
+                          </button>
+                          <span className="text-[11px] font-mono text-slate-600 tabular-nums">
+                            {group.rows.length} rows · {inhouseCount}/{group.rows.length} Inhouse · Rec:{' '}
+                            {fmtNum(recQty)}/{fmtNum(bookQty)} yds
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAddRowForSection(group.buyer, group.season, group.sampling)
+                            }
+                            aria-label={`Add fabric row to ${group.buyer} ${group.season} ${group.sampling}`}
+                            className="mac-btn-dark px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                          >
+                            + Fabric
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                    {!collapsed &&
+                      group.rows.map((r) => (
+                        <FabricGridRow
+                          key={r.id}
+                          row={r}
+                          isSelected={selectedSet.has(r.id)}
+                          viewMode={viewMode}
+                          onToggleRowSelect={onToggleRowSelect}
+                          onToggleQuickInhouse={onToggleQuickInhouse}
+                          onUpdateCell={onUpdateCell}
+                          onCycleFlag={onCycleFlag}
+                          onDeleteRow={onDeleteRow}
+                          onOpenRightPanel={onOpenRightPanel}
+                        />
+                      ))}
+                  </React.Fragment>
+                );
+              })
             ) : (
               groupedByMill.map(({ millName, rows: mRows }) => {
                 const gKey = `mill::${millName}`;
                 const collapsed = Boolean(collapsedGroups[gKey]);
-                const stats = getMillInhouseStats(allRows, millName);
-                const alerts = getEntityAlerts(
-                  'mill',
-                  millName,
-                  supplierProfiles,
-                  millProfiles,
-                  allRows
-                );
+                const { stats, alerts } = millMetaMap[millName];
                 const allMillSelected =
                   mRows.length > 0 && mRows.every((r) => selectedSet.has(r.id));
 
                 return (
                   <React.Fragment key={millName}>
-                    <tr className="bg-slate-200/60 backdrop-blur-sm border-b border-slate-300/75">
-                      <td colSpan={19} className="p-0">
+                    <tr className="bg-slate-200/90 border-b border-slate-300/75">
+                      <td colSpan={22} className="p-0">
                         <div className="sticky left-0 inline-flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5">
                           <div className="flex items-center gap-2.5">
                             <input
@@ -833,6 +1110,13 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
                             >
                               {stats.inhouseRows}/{stats.totalRows} Inhouse · Rec:{' '}
                               {fmtNum(stats.totalRecQty)}/{fmtNum(stats.totalBookQty)} yds
+                              {alerts.profile.piNo && alerts.profile.piNo !== 'not shared'
+                                ? ` · PI ${alerts.profile.piNo}`
+                                : ''}
+                              {alerts.profile.paymentStatus &&
+                              alerts.profile.paymentStatus !== 'Pending'
+                                ? ` · ${alerts.profile.paymentStatus}`
+                                : ''}
                             </span>
 
                             {alerts.missingPickup && (
@@ -914,7 +1198,21 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
                         </div>
                       </td>
                     </tr>
-                    {!collapsed && mRows.map(renderRow)}
+                    {!collapsed &&
+                      mRows.map((r) => (
+                        <FabricGridRow
+                          key={r.id}
+                          row={r}
+                          isSelected={selectedSet.has(r.id)}
+                          viewMode={viewMode}
+                          onToggleRowSelect={onToggleRowSelect}
+                          onToggleQuickInhouse={onToggleQuickInhouse}
+                          onUpdateCell={onUpdateCell}
+                          onCycleFlag={onCycleFlag}
+                          onDeleteRow={onDeleteRow}
+                          onOpenRightPanel={onOpenRightPanel}
+                        />
+                      ))}
                   </React.Fragment>
                 );
               })
@@ -922,6 +1220,22 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           </tbody>
         </table>
       </div>
+
+      <datalist id="fabric-buyer-opts">
+        {DEFAULT_BUYERS.map((b) => (
+          <option key={b} value={b} />
+        ))}
+      </datalist>
+      <datalist id="fabric-season-opts">
+        {DEFAULT_SEASONS.map((s) => (
+          <option key={s} value={s} />
+        ))}
+      </datalist>
+      <datalist id="fabric-sampling-opts">
+        {DEFAULT_SAMPLINGS.map((sm) => (
+          <option key={sm} value={sm} />
+        ))}
+      </datalist>
     </>
   );
 };

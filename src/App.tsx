@@ -1,11 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as XLSX from 'xlsx';
+import React, {
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { FileSpreadsheet } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import type { User } from 'firebase/auth';
 import {
   buildDemoData,
   createDefaultFilters,
   createDefaultProfile,
+  DEFAULT_SAMPLINGS,
   RECEIVER_KEY,
   REF_DATE,
   STORAGE_KEY,
@@ -18,9 +26,11 @@ import type {
   FabricRow,
   FabricViewMode,
   FilterState,
+  ImportConfirmOptions,
   ImportMergeMode,
   ImportTargetType,
   PageId,
+  ParsedExcelSheet,
   ParsedPiItem,
   PendingImportData,
   RightPanelState,
@@ -28,11 +38,16 @@ import type {
   RowColor,
   SummaryFilterType,
   SummaryKpiFilter,
+  SummaryViewMode,
+  TestReportAccount,
+  TestReportRow,
+  TestReportViewMode,
   ToastMessage,
   TrimsRow,
   TrimsViewMode,
 } from './types';
 import {
+  applyBulkProfilePatch,
   autoFillFabricRow,
   buildSummaryEntities,
   calculateTrimsQty,
@@ -46,106 +61,79 @@ import {
   getEntityAlerts,
   getMillInhouseStats,
   getProfileOrDefault,
+  groupRowsByBuyerSeasonSampling,
+  makeEntityKey,
   mapImportedFabricRows,
   mapImportedTrimsRows,
+  pruneSelectedIds,
+  removeIdsFromRows,
+  renameEntityAcrossRows,
+  selectAllVisibleIds,
+  syncFabricRowsFromMillInhouseDate,
+  syncFabricRowsFromMillReadyDate,
+  toggleGroupSelection,
+  toggleIdSelection,
 } from './utils/merchLogic';
+import {
+  applyTestReportCellUpdate,
+  extractTestReportsFromSheets,
+  getTodayIsoDate,
+  type TestReportImportOptions,
+} from './utils/testReportLogic';
+import {
+  EMPTY_EXTRA_COLS,
+  EMPTY_TOMBSTONES,
+  mergeWorkspaceState,
+  sanitizePersistedWorkspace,
+  type DeletedRecordTombstones,
+  type PersistedWorkspace,
+} from './utils/workspaceSync';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import { TopBar } from './components/TopBar';
 import { LeftFilterSidebar } from './components/LeftFilterSidebar';
 import { FabricGridView } from './components/FabricGridView';
-import { TrimsGridView } from './components/TrimsGridView';
-import { SummaryDashboardView } from './components/SummaryDashboardView';
-import { RightDetailPanel } from './components/RightDetailPanel';
-import { ImportModal } from './components/ImportModal';
-import { AttachmentPreviewModal } from './components/AttachmentPreviewModal';
-import {
-  auth,
-  deleteFabricRowFromCloud,
-  deleteTrimsRowFromCloud,
-  ensureAndSyncWorkspaceHeader,
-  fetchUserCloudWorkspace,
-  onAuthStateChanged,
-  signInWithGooglePopup,
-  signOutFromFirebase,
-  syncEntityProfileToCloud,
-  syncFabricRowToCloud,
-  syncStarterBatchToCloud,
-  syncTrimsRowToCloud,
-  type User,
-} from './firebase';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
-interface PersistedWorkspace {
-  activePage: PageId;
-  trimsRows: TrimsRow[];
-  supplierProfiles: Record<string, EntityProfile>;
-  fabricRows: FabricRow[];
-  millProfiles: Record<string, EntityProfile>;
-  fabricBulk: FabricBulkSettings;
-}
+const TrimsGridView = lazyWithRetry(() =>
+  import('./components/TrimsGridView').then((m) => ({ default: m.TrimsGridView }))
+);
+const SummaryDashboardView = lazyWithRetry(() =>
+  import('./components/SummaryDashboardView').then((m) => ({ default: m.SummaryDashboardView }))
+);
+const TestReportsView = lazyWithRetry(() =>
+  import('./components/TestReportsView').then((m) => ({ default: m.TestReportsView }))
+);
+const RightDetailPanel = lazyWithRetry(() =>
+  import('./components/RightDetailPanel').then((m) => ({ default: m.RightDetailPanel }))
+);
+const ImportModal = lazyWithRetry(() =>
+  import('./components/ImportModal').then((m) => ({ default: m.ImportModal }))
+);
+const AttachmentPreviewModal = lazyWithRetry(() =>
+  import('./components/AttachmentPreviewModal').then((m) => ({
+    default: m.AttachmentPreviewModal,
+  }))
+);
+
+let xlsxPromise: Promise<typeof import('xlsx')> | null = null;
+const getXLSX = () => (xlsxPromise ??= import('xlsx'));
+
+let firebasePromise: Promise<typeof import('./firebase')> | null = null;
+const getFirebase = () => (firebasePromise ??= import('./firebase'));
 
 function loadInitialWorkspace(): PersistedWorkspace {
-  const defaultBulk: FabricBulkSettings = {
-    date: REF_DATE,
-    personName: 'Rahat',
-    autoQty: true,
-    customQty: '',
-    quality: 'Pass / OK',
-    autoFillOnCheck: true,
-  };
-
+  let savedReceiver: string | null = null;
+  let parsed: unknown = null;
   try {
-    const savedReceiver = localStorage.getItem(RECEIVER_KEY);
-    if (savedReceiver) defaultBulk.personName = savedReceiver;
-
+    savedReceiver = localStorage.getItem(RECEIVER_KEY);
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.trimsRows) && Array.isArray(parsed.fabricRows)) {
-        const normalizedFabricRows: FabricRow[] = (parsed.fabricRows as FabricRow[]).map((r) => {
-          const rawUnit = String(r.unitsToBook ?? '').trim();
-          const unitIsNum =
-            rawUnit !== '' &&
-            !/[a-zA-Z]/.test(rawUnit) &&
-            !Number.isNaN(parseFloat(rawUnit.replace(/[^0-9.-]/g, '')));
-          const recoveredQty =
-            (!r.bookingQty || Number(r.bookingQty) === 0) && unitIsNum
-              ? parseFloat(rawUnit.replace(/[^0-9.-]/g, '')) || 0
-              : Number(r.bookingQty) || 0;
-          return {
-            ...r,
-            pc5: String(r.pc5 ?? '').trim(),
-            colorwayCode: String(r.colorwayCode ?? '').trim(),
-            gender: String(r.gender ?? '').trim(),
-            contentDesc: String(r.contentDesc ?? '').trim(),
-            materialCode: String(r.materialCode ?? '').trim(),
-            lookColor: String(r.lookColor ?? '').trim(),
-            mill: String(r.mill ?? '').trim(),
-            unitsToBook: unitIsNum ? 'YDS' : rawUnit || 'YDS',
-            bookingQty: recoveredQty,
-          };
-        });
-        return {
-          activePage: parsed.activePage || 'fabric',
-          trimsRows: parsed.trimsRows,
-          supplierProfiles: parsed.supplierProfiles || {},
-          fabricRows: normalizedFabricRows,
-          millProfiles: parsed.millProfiles || {},
-          fabricBulk: { ...defaultBulk, ...(parsed.fabricBulk || {}) },
-        };
-      }
+      parsed = JSON.parse(raw);
     }
   } catch {
-    // Fallback to clean demo data
+    parsed = null;
   }
-
-  const demo = buildDemoData();
-  return {
-    activePage: 'fabric',
-    trimsRows: demo.trimsRows,
-    supplierProfiles: demo.supplierProfiles,
-    fabricRows: demo.fabricRows,
-    millProfiles: demo.millProfiles,
-    fabricBulk: defaultBulk,
-  };
+  return sanitizePersistedWorkspace(parsed, buildDemoData, savedReceiver);
 }
 
 function readAsDataURL(file: File): Promise<string> {
@@ -157,12 +145,75 @@ function readAsDataURL(file: File): Promise<string> {
   });
 }
 
+async function parseWorkbookToSheets(buf: ArrayBuffer): Promise<ParsedExcelSheet[]> {
+  const XLSX = await getXLSX();
+  const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+  const parsedSheets: ParsedExcelSheet[] = [];
+
+  for (const sheetName of wb.SheetNames) {
+    const ws = wb.Sheets[sheetName];
+    if (!ws) continue;
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+    if (!matrix || matrix.length < 2) continue;
+
+    let hIdx = 0;
+    for (let i = 0; i < Math.min(10, matrix.length); i++) {
+      const line = matrix[i].join(' ').toLowerCase();
+      if (
+        line.includes('mill') ||
+        line.includes('supplier') ||
+        line.includes('material code') ||
+        line.includes('item code') ||
+        line.includes('pc5') ||
+        line.includes('garment') ||
+        line.includes('fabric') ||
+        line.includes('style')
+      ) {
+        hIdx = i;
+        break;
+      }
+    }
+
+    const rawHeaders = matrix[hIdx].map((h, i) => String(h || `Col_${i + 1}`).trim());
+    // Ensure unique header names within the same sheet
+    const seen = new Map<string, number>();
+    const headers = rawHeaders.map((h) => {
+      const count = seen.get(h) || 0;
+      seen.set(h, count + 1);
+      return count === 0 ? h : `${h}_${count + 1}`;
+    });
+
+    const rows: Record<string, string>[] = [];
+    for (let r = hIdx + 1; r < matrix.length; r++) {
+      const arr = matrix[r];
+      if (!arr || arr.every((c) => c === '' || c === null || c === undefined)) continue;
+      const obj: Record<string, string> = {};
+      headers.forEach((h, c) => {
+        let v = arr[c];
+        if (v instanceof Date && !Number.isNaN(v.getTime())) {
+          v = v.toISOString().split('T')[0];
+        }
+        obj[h] = v !== undefined && v !== null ? String(v).trim() : '';
+      });
+      rows.push(obj);
+    }
+
+    if (rows.length > 0) {
+      parsedSheets.push({ name: sheetName, headers, rows });
+    }
+  }
+
+  return parsedSheets;
+}
+
 export default function App() {
-  const prefersReducedMotion = useReducedMotion();
   const initial = useMemo(() => loadInitialWorkspace(), []);
 
   // Persisted Workspace State
   const [activePage, setActivePage] = useState<PageId>(initial.activePage);
+  const [activeTestAccount, setActiveTestAccount] = useState<TestReportAccount>(
+    initial.activeTestAccount
+  );
   const [trimsRows, setTrimsRows] = useState<TrimsRow[]>(initial.trimsRows);
   const [supplierProfiles, setSupplierProfiles] = useState<Record<string, EntityProfile>>(
     initial.supplierProfiles
@@ -171,13 +222,23 @@ export default function App() {
   const [millProfiles, setMillProfiles] = useState<Record<string, EntityProfile>>(
     initial.millProfiles
   );
+  const [testReportRows, setTestReportRows] = useState<TestReportRow[]>(initial.testReportRows);
+  const [testReportExtraCols, setTestReportExtraCols] = useState<
+    Record<TestReportAccount, string[]>
+  >(initial.testReportExtraCols);
   const [fabricBulk, setFabricBulk] = useState<FabricBulkSettings>(initial.fabricBulk);
+  const [deletedIds, setDeletedIds] = useState<DeletedRecordTombstones>(initial.deletedIds);
+  const [hasUserChanges, setHasUserChanges] = useState<boolean>(initial.hasUserChanges);
 
   // View Modes & UI State
   const [trimsViewMode, setTrimsViewMode] = useState<TrimsViewMode>('supplier_cat');
   const [fabricViewMode, setFabricViewMode] = useState<FabricViewMode>('mill');
+  const [testReportViewMode, setTestReportViewMode] = useState<TestReportViewMode>(
+    'buyer_season_sampling'
+  );
   const [summaryFilterType, setSummaryFilterType] = useState<SummaryFilterType>('ALL');
   const [summaryKpiFilter, setSummaryKpiFilter] = useState<SummaryKpiFilter>('ALL');
+  const [summaryViewMode, setSummaryViewMode] = useState<SummaryViewMode>('season_buyer');
 
   const [leftExpanded, setLeftExpanded] = useState(false);
   const [leftPinned, setLeftPinned] = useState(false);
@@ -190,14 +251,19 @@ export default function App() {
     entityName: '',
     activeTab: 'inDate',
   });
+  const [rightPanelMounted, setRightPanelMounted] = useState(false);
 
   const [selectedFabricIds, setSelectedFabricIds] = useState<string[]>([]);
+  const [selectedTrimsIds, setSelectedTrimsIds] = useState<string[]>([]);
+  const [selectedTestReportIds, setSelectedTestReportIds] = useState<string[]>([]);
+  const [selectedSummaryKeys, setSelectedSummaryKeys] = useState<string[]>([]);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [filters, setFilters] = useState<FilterState>(() => createDefaultFilters());
   const [colFilters, setColFilters] = useState<Record<string, string>>({});
 
   // Modals, Attachments, PI Analyzer & Toasts
   const [importOpen, setImportOpen] = useState(false);
+  const [importMounted, setImportMounted] = useState(false);
   const [pendingImport, setPendingImport] = useState<PendingImportData | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [parsedPiItems, setParsedPiItems] = useState<ParsedPiItem[]>([]);
@@ -208,7 +274,20 @@ export default function App() {
     fileName: string;
     blob: AttachmentBlob | null;
   }>({ open: false, title: '', fileName: '', blob: null });
+  const [previewMounted, setPreviewMounted] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  useEffect(() => {
+    if (rightPanel.open) setRightPanelMounted(true);
+  }, [rightPanel.open]);
+
+  useEffect(() => {
+    if (importOpen) setImportMounted(true);
+  }, [importOpen]);
+
+  useEffect(() => {
+    if (previewState.open) setPreviewMounted(true);
+  }, [previewState.open]);
 
   const leftCollapseTimerRef = useRef<number | null>(null);
 
@@ -219,153 +298,403 @@ export default function App() {
   const knownFabricIdsRef = useRef<Set<string>>(new Set());
   const knownTrimsIdsRef = useRef<Set<string>>(new Set());
   const knownProfileIdsRef = useRef<Set<string>>(new Set());
+  const knownTestReportIdsRef = useRef<Set<string>>(new Set());
   const pendingCloudQueueRef = useRef<{
     header: boolean;
     fabricIds: Set<string>;
     trimsIds: Set<string>;
     profiles: Set<string>;
+    testReportIds: Set<string>;
+    deleteFabricIds: Set<string>;
+    deleteTrimsIds: Set<string>;
+    deleteTestReportIds: Set<string>;
   }>({
     header: false,
     fabricIds: new Set(),
     trimsIds: new Set(),
     profiles: new Set(),
+    testReportIds: new Set(),
+    deleteFabricIds: new Set(),
+    deleteTrimsIds: new Set(),
+    deleteTestReportIds: new Set(),
   });
   const cloudDebounceTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback(
-    (message: string, type: ToastMessage['type'] = 'info') => {
+    (
+      message: string,
+      type: ToastMessage['type'] = 'info',
+      action?: { label: string; onAction: () => void }
+    ) => {
       const id = genId('toast');
-      setToasts((prev) => [...prev, { id, message, type }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 2600);
+      setToasts((prev) => [
+        ...prev,
+        { id, message, type, actionLabel: action?.label, onAction: action?.onAction },
+      ]);
+      window.setTimeout(
+        () => {
+          setToasts((prev) => prev.filter((t) => t.id !== id));
+        },
+        action ? 5500 : 2600
+      );
     },
     []
   );
 
-  // Subscribe to Firebase Authentication state and load cloud workspace once on sign-in
+  const activePageRef = useRef(activePage);
+  activePageRef.current = activePage;
+  const fabricBulkRef = useRef(fabricBulk);
+  fabricBulkRef.current = fabricBulk;
+  const fabricRowsRef = useRef(fabricRows);
+  fabricRowsRef.current = fabricRows;
+  const trimsRowsRef = useRef(trimsRows);
+  trimsRowsRef.current = trimsRows;
+  const testReportRowsRef = useRef(testReportRows);
+  testReportRowsRef.current = testReportRows;
+  const millProfilesRef = useRef(millProfiles);
+  millProfilesRef.current = millProfiles;
+  const supplierProfilesRef = useRef(supplierProfiles);
+  supplierProfilesRef.current = supplierProfiles;
+  const deletedIdsRef = useRef(deletedIds);
+  deletedIdsRef.current = deletedIds;
+  const hasUserChangesRef = useRef(hasUserChanges);
+  hasUserChangesRef.current = hasUserChanges;
+  const fbUserRef = useRef(fbUser);
+  fbUserRef.current = fbUser;
+
+  const markUserEdited = useCallback(() => {
+    if (!hasUserChangesRef.current) {
+      hasUserChangesRef.current = true;
+      setHasUserChanges(true);
+    }
+  }, []);
+
+  const addDeletedTombstones = useCallback(
+    (kind: keyof DeletedRecordTombstones, ids: string[]) => {
+      if (ids.length === 0) return;
+      markUserEdited();
+      setDeletedIds((prev) => {
+        const merged = Array.from(new Set([...prev[kind], ...ids]));
+        const next = { ...prev, [kind]: merged };
+        deletedIdsRef.current = next;
+        return next;
+      });
+    },
+    [markUserEdited]
+  );
+
+  const clearDeletedTombstones = useCallback(
+    (kind: keyof DeletedRecordTombstones, ids: string[]) => {
+      if (ids.length === 0) return;
+      const removeSet = new Set(ids);
+      setDeletedIds((prev) => {
+        const filtered = prev[kind].filter((id) => !removeSet.has(id));
+        if (filtered.length === prev[kind].length) return prev;
+        const next = { ...prev, [kind]: filtered };
+        deletedIdsRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
+
+  // Defer Firebase Auth listener until after initial UI render so first paint is instant
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFbUser(user);
-      if (!user) {
-        hasWorkspaceDocRef.current = false;
-        knownFabricIdsRef.current.clear();
-        knownTrimsIdsRef.current.clear();
-        knownProfileIdsRef.current.clear();
-        return;
-      }
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
 
-      setCloudBusy(true);
-      try {
-        const snap = await fetchUserCloudWorkspace(user.uid);
-        hasWorkspaceDocRef.current = snap.hasWorkspaceDoc;
-        knownFabricIdsRef.current = new Set(snap.knownFabricIds);
-        knownTrimsIdsRef.current = new Set(snap.knownTrimsIds);
-        knownProfileIdsRef.current = new Set(snap.knownProfileIds);
+    const timer = window.setTimeout(() => {
+      void getFirebase()
+        .then((fb) => {
+          if (cancelled) return;
+          unsubscribe = fb.onAuthStateChanged(fb.auth, async (user) => {
+            if (cancelled) return;
+            setFbUser(user);
+            if (!user) {
+              hasWorkspaceDocRef.current = false;
+              knownFabricIdsRef.current.clear();
+              knownTrimsIdsRef.current.clear();
+              knownProfileIdsRef.current.clear();
+              knownTestReportIdsRef.current.clear();
+              return;
+            }
 
-        if (snap.hasWorkspaceDoc) {
-          if (snap.activePage) setActivePage(snap.activePage);
-          if (snap.fabricBulk) setFabricBulk(snap.fabricBulk);
-          if (snap.fabricRows.length > 0) setFabricRows(snap.fabricRows);
-          if (snap.trimsRows.length > 0) setTrimsRows(snap.trimsRows);
-          if (Object.keys(snap.supplierProfiles).length > 0) {
-            setSupplierProfiles((prev) => ({ ...prev, ...snap.supplierProfiles }));
-          }
-          if (Object.keys(snap.millProfiles).length > 0) {
-            setMillProfiles((prev) => ({ ...prev, ...snap.millProfiles }));
-          }
-          showToast(`Loaded cloud workspace for ${user.email || 'user'}`, 'success');
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setCloudBusy(false);
-      }
-    });
-    return unsubscribe;
+            setCloudBusy(true);
+            try {
+              const snap = await fb.fetchUserCloudWorkspace(user.uid);
+              if (cancelled) return;
+              hasWorkspaceDocRef.current = snap.hasWorkspaceDoc;
+              knownFabricIdsRef.current = new Set(snap.knownFabricIds);
+              knownTrimsIdsRef.current = new Set(snap.knownTrimsIds);
+              knownProfileIdsRef.current = new Set(snap.knownProfileIds);
+              knownTestReportIdsRef.current = new Set(snap.knownTestReportIds);
+
+              // Non-destructive merge: keeps ALL local rows + cloud rows unless manually deleted
+              const merged = mergeWorkspaceState(
+                {
+                  activePage: activePageRef.current,
+                  fabricBulk: fabricBulkRef.current,
+                  fabricRows: fabricRowsRef.current,
+                  trimsRows: trimsRowsRef.current,
+                  testReportRows: testReportRowsRef.current,
+                  supplierProfiles: supplierProfilesRef.current,
+                  millProfiles: millProfilesRef.current,
+                  deletedIds: deletedIdsRef.current,
+                  hasUserChanges: hasUserChangesRef.current,
+                },
+                snap
+              );
+
+              activePageRef.current = merged.activePage;
+              fabricBulkRef.current = merged.fabricBulk;
+              fabricRowsRef.current = merged.fabricRows;
+              trimsRowsRef.current = merged.trimsRows;
+              testReportRowsRef.current = merged.testReportRows;
+              supplierProfilesRef.current = merged.supplierProfiles;
+              millProfilesRef.current = merged.millProfiles;
+              hasUserChangesRef.current = true;
+
+              setActivePage(merged.activePage);
+              setFabricBulk(merged.fabricBulk);
+              setFabricRows(merged.fabricRows);
+              setTrimsRows(merged.trimsRows);
+              setTestReportRows(merged.testReportRows);
+              setSupplierProfiles(merged.supplierProfiles);
+              setMillProfiles(merged.millProfiles);
+              setHasUserChanges(true);
+
+              const hasPendingPush =
+                !snap.hasWorkspaceDoc ||
+                merged.fabricIdsToUpload.length > 0 ||
+                merged.trimsIdsToUpload.length > 0 ||
+                merged.testReportIdsToUpload.length > 0 ||
+                merged.supplierProfileKeysToUpload.length > 0 ||
+                merged.millProfileKeysToUpload.length > 0 ||
+                merged.fabricIdsToDelete.length > 0 ||
+                merged.trimsIdsToDelete.length > 0 ||
+                merged.testReportIdsToDelete.length > 0;
+
+              if (hasPendingPush) {
+                const uploadFabricSet = new Set(merged.fabricIdsToUpload);
+                const uploadTrimsSet = new Set(merged.trimsIdsToUpload);
+                const uploadTestSet = new Set(merged.testReportIdsToUpload);
+                const supPatch: Record<string, EntityProfile> = {};
+                for (const k of merged.supplierProfileKeysToUpload) {
+                  if (merged.supplierProfiles[k]) supPatch[k] = merged.supplierProfiles[k];
+                }
+                const millPatch: Record<string, EntityProfile> = {};
+                for (const k of merged.millProfileKeysToUpload) {
+                  if (merged.millProfiles[k]) millPatch[k] = merged.millProfiles[k];
+                }
+
+                await fb.syncFullWorkspaceToCloud({
+                  uid: user.uid,
+                  activePage: merged.activePage,
+                  bulk: merged.fabricBulk,
+                  hasWorkspaceDoc: snap.hasWorkspaceDoc,
+                  syncHeader: merged.shouldSyncHeader,
+                  fabricRows: merged.fabricRows.filter((r) => uploadFabricSet.has(r.id)),
+                  trimsRows: merged.trimsRows.filter((r) => uploadTrimsSet.has(r.id)),
+                  testReportRows: merged.testReportRows.filter((r) => uploadTestSet.has(r.id)),
+                  supplierProfiles: supPatch,
+                  millProfiles: millPatch,
+                  knownFabricIds: knownFabricIdsRef.current,
+                  knownTrimsIds: knownTrimsIdsRef.current,
+                  knownProfileIds: knownProfileIdsRef.current,
+                  knownTestReportIds: knownTestReportIdsRef.current,
+                  fabricIdsToDelete: merged.fabricIdsToDelete,
+                  trimsIdsToDelete: merged.trimsIdsToDelete,
+                  testReportIdsToDelete: merged.testReportIdsToDelete,
+                });
+                hasWorkspaceDocRef.current = true;
+              }
+
+              showToast(
+                `Synced ${merged.fabricRows.length + merged.trimsRows.length + merged.testReportRows.length} rows with cloud (${user.email || 'user'})`,
+                'success'
+              );
+            } catch (err) {
+              console.error('Cloud load/merge failed safely; local data preserved:', err);
+              showToast('Cloud sync paused — local workspace data is preserved', 'warn');
+            } finally {
+              if (!cancelled) setCloudBusy(false);
+            }
+          });
+        })
+        .catch(() => {
+          // Ignore lazy Firebase load failures offline
+        });
+    }, 50);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (unsubscribe) unsubscribe();
+    };
   }, [showToast]);
 
-  // Debounced (>= 1.2s) flush of targeted dirty records when signed in & workspace initialized
+  // Debounced (>= 1.2s) flush of targeted dirty records when signed in (auto-bootstraps workspace doc if needed)
   const scheduleCloudFlush = useCallback(() => {
-    if (!fbUser || !hasWorkspaceDocRef.current) return;
+    const user = fbUserRef.current;
+    if (!user) return;
     if (cloudDebounceTimerRef.current) {
       window.clearTimeout(cloudDebounceTimerRef.current);
     }
     cloudDebounceTimerRef.current = window.setTimeout(async () => {
-      const uid = fbUser.uid;
+      const currentUser = fbUserRef.current;
+      if (!currentUser) return;
+      const uid = currentUser.uid;
       const queue = pendingCloudQueueRef.current;
-      const flushHeader = queue.header;
+      const flushHeader = queue.header || !hasWorkspaceDocRef.current;
       const fabricIds = Array.from(queue.fabricIds);
       const trimsIds = Array.from(queue.trimsIds);
       const profileKeys = Array.from(queue.profiles);
+      const testReportIds = Array.from(queue.testReportIds);
+      const deleteFabricIds = Array.from(queue.deleteFabricIds);
+      const deleteTrimsIds = Array.from(queue.deleteTrimsIds);
+      const deleteTestReportIds = Array.from(queue.deleteTestReportIds);
 
       queue.header = false;
       queue.fabricIds.clear();
       queue.trimsIds.clear();
       queue.profiles.clear();
+      queue.testReportIds.clear();
+      queue.deleteFabricIds.clear();
+      queue.deleteTrimsIds.clear();
+      queue.deleteTestReportIds.clear();
 
       try {
+        const fb = await getFirebase();
         if (flushHeader) {
-          await ensureAndSyncWorkspaceHeader(
+          await fb.ensureAndSyncWorkspaceHeader(
             uid,
-            activePage,
-            fabricBulk,
+            activePageRef.current,
+            fabricBulkRef.current,
             hasWorkspaceDocRef.current
           );
           hasWorkspaceDocRef.current = true;
         }
-        for (const fId of fabricIds) {
-          const row = fabricRows.find((r) => r.id === fId);
-          if (row) await syncFabricRowToCloud(uid, row, knownFabricIdsRef.current);
+        if (deleteFabricIds.length > 0) {
+          await fb.deleteManyFabricRowsFromCloud(uid, deleteFabricIds, knownFabricIdsRef.current);
         }
-        for (const tId of trimsIds) {
-          const row = trimsRows.find((r) => r.id === tId);
-          if (row) await syncTrimsRowToCloud(uid, row, knownTrimsIdsRef.current);
+        if (deleteTrimsIds.length > 0) {
+          await fb.deleteManyTrimsRowsFromCloud(uid, deleteTrimsIds, knownTrimsIdsRef.current);
         }
+        if (deleteTestReportIds.length > 0) {
+          await fb.deleteManyTestReportsFromCloud(
+            uid,
+            deleteTestReportIds,
+            knownTestReportIdsRef.current
+          );
+        }
+
+        const fRows = fabricRowsRef.current;
+        const supPatch: Record<string, EntityProfile> = {};
+        const millPatch: Record<string, EntityProfile> = {};
         for (const pKey of profileKeys) {
-          const [eType, eName] = pKey.split('::') as [EntityType, string];
-          const prof = eType === 'mill' ? millProfiles[eName] : supplierProfiles[eName];
+          const sepIdx = pKey.indexOf('::');
+          if (sepIdx === -1) continue;
+          const eType = pKey.slice(0, sepIdx) as EntityType;
+          const eName = pKey.slice(sepIdx + 2);
+          const prof =
+            eType === 'mill' ? millProfilesRef.current[eName] : supplierProfilesRef.current[eName];
           if (prof) {
-            await syncEntityProfileToCloud(uid, eType, eName, prof, knownProfileIdsRef.current);
+            if (eType === 'mill') millPatch[eName] = prof;
+            else supPatch[eName] = prof;
           }
         }
+
+        const fabricIdSet = new Set(fabricIds);
+        const trimsIdSet = new Set(trimsIds);
+        const testIdSet = new Set(testReportIds);
+
+        await fb.syncFullWorkspaceToCloud({
+          uid,
+          activePage: activePageRef.current,
+          bulk: fabricBulkRef.current,
+          hasWorkspaceDoc: hasWorkspaceDocRef.current,
+          syncHeader: false,
+          fabricRows: fRows.filter((r) => fabricIdSet.has(r.id)),
+          trimsRows: trimsRowsRef.current.filter((r) => trimsIdSet.has(r.id)),
+          testReportRows: testReportRowsRef.current.filter((r) => testIdSet.has(r.id)),
+          supplierProfiles: supPatch,
+          millProfiles: millPatch,
+          knownFabricIds: knownFabricIdsRef.current,
+          knownTrimsIds: knownTrimsIdsRef.current,
+          knownProfileIds: knownProfileIdsRef.current,
+          knownTestReportIds: knownTestReportIdsRef.current,
+        });
       } catch (err) {
-        console.error(err);
+        console.error('Background cloud flush error:', err);
       }
     }, 1200);
-  }, [fbUser, activePage, fabricBulk, fabricRows, trimsRows, millProfiles, supplierProfiles]);
+  }, []);
+
+  const queueHeaderCloudSync = useCallback(() => {
+    markUserEdited();
+    if (!fbUserRef.current) return;
+    pendingCloudQueueRef.current.header = true;
+    scheduleCloudFlush();
+  }, [markUserEdited, scheduleCloudFlush]);
 
   const queueFabricCloudSync = useCallback(
     (ids: string[]) => {
-      if (!fbUser || !hasWorkspaceDocRef.current) return;
-      for (const id of ids) pendingCloudQueueRef.current.fabricIds.add(id);
+      markUserEdited();
+      if (ids.length > 0) clearDeletedTombstones('fabric', ids);
+      if (!fbUserRef.current || ids.length === 0) return;
+      for (const id of ids) {
+        pendingCloudQueueRef.current.deleteFabricIds.delete(id);
+        pendingCloudQueueRef.current.fabricIds.add(id);
+      }
       scheduleCloudFlush();
     },
-    [fbUser, scheduleCloudFlush]
+    [markUserEdited, clearDeletedTombstones, scheduleCloudFlush]
   );
 
   const queueTrimsCloudSync = useCallback(
     (ids: string[]) => {
-      if (!fbUser || !hasWorkspaceDocRef.current) return;
-      for (const id of ids) pendingCloudQueueRef.current.trimsIds.add(id);
+      markUserEdited();
+      if (ids.length > 0) clearDeletedTombstones('trims', ids);
+      if (!fbUserRef.current || ids.length === 0) return;
+      for (const id of ids) {
+        pendingCloudQueueRef.current.deleteTrimsIds.delete(id);
+        pendingCloudQueueRef.current.trimsIds.add(id);
+      }
       scheduleCloudFlush();
     },
-    [fbUser, scheduleCloudFlush]
+    [markUserEdited, clearDeletedTombstones, scheduleCloudFlush]
   );
 
   const queueProfileCloudSync = useCallback(
     (entityType: EntityType, entityName: string) => {
-      if (!fbUser || !hasWorkspaceDocRef.current) return;
-      pendingCloudQueueRef.current.profiles.add(`${entityType}::${entityName}`);
+      markUserEdited();
+      const trimmed = (entityName || '').trim();
+      if (!fbUserRef.current || !trimmed) return;
+      pendingCloudQueueRef.current.profiles.add(`${entityType}::${trimmed}`);
       scheduleCloudFlush();
     },
-    [fbUser, scheduleCloudFlush]
+    [markUserEdited, scheduleCloudFlush]
   );
 
-  const handleSignInCloud = async () => {
+  const queueTestReportCloudSync = useCallback(
+    (ids: string[]) => {
+      markUserEdited();
+      if (ids.length > 0) clearDeletedTombstones('testReports', ids);
+      if (!fbUserRef.current || ids.length === 0) return;
+      for (const id of ids) {
+        pendingCloudQueueRef.current.deleteTestReportIds.delete(id);
+        pendingCloudQueueRef.current.testReportIds.add(id);
+      }
+      scheduleCloudFlush();
+    },
+    [markUserEdited, clearDeletedTombstones, scheduleCloudFlush]
+  );
+
+  const handleSignInCloud = useCallback(async () => {
     setCloudBusy(true);
     try {
-      const user = await signInWithGooglePopup();
+      const fb = await getFirebase();
+      const user = await fb.signInWithGooglePopup();
       showToast(`Signed in as ${user.email || user.displayName || 'Google User'}`, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sign-in cancelled';
@@ -373,84 +702,228 @@ export default function App() {
     } finally {
       setCloudBusy(false);
     }
-  };
+  }, [showToast]);
 
-  const handleSignOutCloud = async () => {
+  const handleSignOutCloud = useCallback(async () => {
     setCloudBusy(true);
     try {
-      await signOutFromFirebase();
+      const fb = await getFirebase();
+      await fb.signOutFromFirebase();
       showToast('Signed out of Firebase Cloud');
     } finally {
       setCloudBusy(false);
     }
-  };
+  }, [showToast]);
 
-  const handleManualSyncCloud = async () => {
-    if (!fbUser) return;
+  const handleManualSyncCloud = useCallback(async () => {
+    const user = fbUserRef.current;
+    if (!user) return;
     setCloudBusy(true);
     try {
-      const syncedCount = await syncStarterBatchToCloud(
-        fbUser.uid,
-        activePage,
-        fabricBulk,
-        hasWorkspaceDocRef.current,
-        fabricRows,
-        trimsRows,
-        millProfiles,
-        knownFabricIdsRef.current,
-        knownTrimsIdsRef.current,
-        knownProfileIdsRef.current
+      const fb = await getFirebase();
+      // 1. Fetch latest cloud snapshot first so concurrent/other-device items are never overwritten
+      const snap = await fb.fetchUserCloudWorkspace(user.uid);
+      hasWorkspaceDocRef.current = snap.hasWorkspaceDoc;
+      knownFabricIdsRef.current = new Set(snap.knownFabricIds);
+      knownTrimsIdsRef.current = new Set(snap.knownTrimsIds);
+      knownProfileIdsRef.current = new Set(snap.knownProfileIds);
+      knownTestReportIdsRef.current = new Set(snap.knownTestReportIds);
+
+      // 2. Non-destructive merge respecting only explicit manual deletions
+      const merged = mergeWorkspaceState(
+        {
+          activePage: activePageRef.current,
+          fabricBulk: fabricBulkRef.current,
+          fabricRows: fabricRowsRef.current,
+          trimsRows: trimsRowsRef.current,
+          testReportRows: testReportRowsRef.current,
+          supplierProfiles: supplierProfilesRef.current,
+          millProfiles: millProfilesRef.current,
+          deletedIds: deletedIdsRef.current,
+          hasUserChanges: true,
+        },
+        snap
       );
+
+      activePageRef.current = merged.activePage;
+      fabricBulkRef.current = merged.fabricBulk;
+      fabricRowsRef.current = merged.fabricRows;
+      trimsRowsRef.current = merged.trimsRows;
+      testReportRowsRef.current = merged.testReportRows;
+      supplierProfilesRef.current = merged.supplierProfiles;
+      millProfilesRef.current = merged.millProfiles;
+      hasUserChangesRef.current = true;
+
+      setActivePage(merged.activePage);
+      setFabricBulk(merged.fabricBulk);
+      setFabricRows(merged.fabricRows);
+      setTrimsRows(merged.trimsRows);
+      setTestReportRows(merged.testReportRows);
+      setSupplierProfiles(merged.supplierProfiles);
+      setMillProfiles(merged.millProfiles);
+      setHasUserChanges(true);
+
+      // 3. Upload ALL local-only/modified rows + profiles and delete tombstoned cloud records
+      const uploadFabricSet = new Set(merged.fabricIdsToUpload);
+      const uploadTrimsSet = new Set(merged.trimsIdsToUpload);
+      const uploadTestSet = new Set(merged.testReportIdsToUpload);
+      const supPatch: Record<string, EntityProfile> = {};
+      for (const k of merged.supplierProfileKeysToUpload) {
+        if (merged.supplierProfiles[k]) supPatch[k] = merged.supplierProfiles[k];
+      }
+      const millPatch: Record<string, EntityProfile> = {};
+      for (const k of merged.millProfileKeysToUpload) {
+        if (merged.millProfiles[k]) millPatch[k] = merged.millProfiles[k];
+      }
+
+      const syncedCount = await fb.syncFullWorkspaceToCloud({
+        uid: user.uid,
+        activePage: merged.activePage,
+        bulk: merged.fabricBulk,
+        hasWorkspaceDoc: snap.hasWorkspaceDoc,
+        syncHeader: true,
+        fabricRows: merged.fabricRows.filter((r) => uploadFabricSet.has(r.id)),
+        trimsRows: merged.trimsRows.filter((r) => uploadTrimsSet.has(r.id)),
+        testReportRows: merged.testReportRows.filter((r) => uploadTestSet.has(r.id)),
+        supplierProfiles: supPatch,
+        millProfiles: millPatch,
+        knownFabricIds: knownFabricIdsRef.current,
+        knownTrimsIds: knownTrimsIdsRef.current,
+        knownProfileIds: knownProfileIdsRef.current,
+        knownTestReportIds: knownTestReportIdsRef.current,
+        fabricIdsToDelete: merged.fabricIdsToDelete,
+        trimsIdsToDelete: merged.trimsIdsToDelete,
+        testReportIdsToDelete: merged.testReportIdsToDelete,
+      });
+
       hasWorkspaceDocRef.current = true;
-      showToast(`Synced ${syncedCount} workspace documents to Firestore`, 'success');
+      const totalRows =
+        merged.fabricRows.length + merged.trimsRows.length + merged.testReportRows.length;
+      showToast(
+        syncedCount > 1
+          ? `Synced ${syncedCount} changes · All ${totalRows} rows preserved in Firestore`
+          : `Cloud synced · All ${totalRows} workspace rows preserved`,
+        'success'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Cloud sync failed';
-      showToast(msg, 'error');
+      showToast(`Cloud sync error (local data safe): ${msg}`, 'error');
     } finally {
       setCloudBusy(false);
     }
-  };
+  }, [showToast]);
 
-  // Persist to localStorage whenever core workspace data changes
-  useEffect(() => {
+  // Fast localStorage persistence (120ms debounce + visibilitychange/pagehide/beforeunload flush)
+  const latestPayloadRef = useRef<PersistedWorkspace | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  const flushLocalStorageNow = useCallback(() => {
+    const payload = latestPayloadRef.current;
+    if (!payload) return;
     try {
-      localStorage.setItem(RECEIVER_KEY, fabricBulk.personName || 'Rahat');
-      const payload: PersistedWorkspace = {
-        activePage,
-        trimsRows,
-        supplierProfiles,
-        fabricRows,
-        millProfiles,
-        fabricBulk,
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      localStorage.setItem(RECEIVER_KEY, payload.fabricBulk.personName || 'Rahat');
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...payload, savedAt: Date.now() }));
     } catch {
       // Ignore storage quota errors
     }
-  }, [activePage, trimsRows, supplierProfiles, fabricRows, millProfiles, fabricBulk]);
+  }, []);
 
-  // Derived Datasets & Alerts
+  useEffect(() => {
+    latestPayloadRef.current = {
+      activePage,
+      activeTestAccount,
+      trimsRows,
+      supplierProfiles,
+      fabricRows,
+      millProfiles,
+      testReportRows,
+      testReportExtraCols,
+      fabricBulk,
+      deletedIds,
+      hasUserChanges,
+    };
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(flushLocalStorageNow, 120);
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, [
+    activePage,
+    activeTestAccount,
+    trimsRows,
+    supplierProfiles,
+    fabricRows,
+    millProfiles,
+    testReportRows,
+    testReportExtraCols,
+    fabricBulk,
+    deletedIds,
+    hasUserChanges,
+    flushLocalStorageNow,
+  ]);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushLocalStorageNow();
+    };
+    window.addEventListener('pagehide', flushLocalStorageNow);
+    window.addEventListener('beforeunload', flushLocalStorageNow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushLocalStorageNow);
+      window.removeEventListener('beforeunload', flushLocalStorageNow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [flushLocalStorageNow]);
+
+  // Derived Datasets & Alerts (with deferred search inputs so typing stays instant)
+  const deferredGlobal = useDeferredValue(filters.global);
+  const deferredColFilters = useDeferredValue(colFilters);
+  const effectiveFilters = useMemo(
+    () => (deferredGlobal === filters.global ? filters : { ...filters, global: deferredGlobal }),
+    [filters, deferredGlobal]
+  );
+
   const seasons = useMemo(
     () =>
       Array.from(
-        new Set([...trimsRows, ...fabricRows].map((r) => r.season).filter(Boolean))
+        new Set(
+          [...trimsRows, ...fabricRows, ...testReportRows].map((r) => r.season).filter(Boolean)
+        )
       ).sort(),
-    [trimsRows, fabricRows]
+    [trimsRows, fabricRows, testReportRows]
   );
 
   const buyers = useMemo(
     () =>
       Array.from(
-        new Set([...trimsRows, ...fabricRows].map((r) => r.buyer).filter(Boolean))
+        new Set(
+          [...trimsRows, ...fabricRows, ...testReportRows]
+            .map((r) => ('buyer' in r ? r.buyer : ''))
+            .filter(Boolean)
+        )
       ).sort(),
-    [trimsRows, fabricRows]
+    [trimsRows, fabricRows, testReportRows]
+  );
+
+  const samplings = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...DEFAULT_SAMPLINGS,
+          ...[...trimsRows, ...fabricRows, ...testReportRows]
+            .map((r) => r.sampling)
+            .filter(Boolean),
+        ])
+      ),
+    [trimsRows, fabricRows, testReportRows]
   );
 
   const sidebarEntities = useMemo(() => {
     if (activePage === 'fabric') {
-      return Array.from(new Set(fabricRows.map((r) => r.mill).filter(Boolean))).sort();
+      return Array.from(new Set(fabricRows.map((r) => (r.mill || '').trim()).filter(Boolean))).sort();
     }
-    return Array.from(new Set(trimsRows.map((r) => r.supplier).filter(Boolean))).sort();
+    return Array.from(new Set(trimsRows.map((r) => (r.supplier || '').trim()).filter(Boolean))).sort();
   }, [activePage, fabricRows, trimsRows]);
 
   const sidebarCategories = useMemo(() => {
@@ -461,13 +934,13 @@ export default function App() {
   }, [activePage, fabricRows, trimsRows]);
 
   const filteredFabricRows = useMemo(
-    () => filterFabricRows(fabricRows, millProfiles, filters, colFilters),
-    [fabricRows, millProfiles, filters, colFilters]
+    () => filterFabricRows(fabricRows, millProfiles, effectiveFilters, deferredColFilters),
+    [fabricRows, millProfiles, effectiveFilters, deferredColFilters]
   );
 
   const filteredTrimsRows = useMemo(
-    () => filterTrimsRows(trimsRows, supplierProfiles, filters, colFilters),
-    [trimsRows, supplierProfiles, filters, colFilters]
+    () => filterTrimsRows(trimsRows, supplierProfiles, effectiveFilters, deferredColFilters),
+    [trimsRows, supplierProfiles, effectiveFilters, deferredColFilters]
   );
 
   const alerts = useMemo(
@@ -476,9 +949,42 @@ export default function App() {
   );
 
   const summaryEntities = useMemo(
-    () => buildSummaryEntities(trimsRows, fabricRows, supplierProfiles, millProfiles, REF_DATE),
-    [trimsRows, fabricRows, supplierProfiles, millProfiles]
+    () =>
+      activePage === 'summary'
+        ? buildSummaryEntities(trimsRows, fabricRows, supplierProfiles, millProfiles, REF_DATE, {
+            splitBySeasonBuyer: summaryViewMode !== 'combined',
+          })
+        : [],
+    [activePage, trimsRows, fabricRows, supplierProfiles, millProfiles, summaryViewMode]
   );
+
+  // Track which suppliers/mills span multiple (Season, Buyer) slices so single-slice edits stay synced on base key
+  const multiSliceEntityKeys = useMemo(() => {
+    const supSlices = new Map<string, Set<string>>();
+    for (const r of trimsRows) {
+      const name = (r.supplier || '').trim();
+      if (!name) continue;
+      const set = supSlices.get(name) || new Set<string>();
+      set.add(`${(r.season || '').trim() || 'Unassigned Season'}::${(r.buyer || '').trim() || 'Unassigned Buyer'}`);
+      supSlices.set(name, set);
+    }
+    const millSlices = new Map<string, Set<string>>();
+    for (const r of fabricRows) {
+      const name = (r.mill || '').trim();
+      if (!name) continue;
+      const set = millSlices.get(name) || new Set<string>();
+      set.add(`${(r.season || '').trim() || 'Unassigned Season'}::${(r.buyer || '').trim() || 'Unassigned Buyer'}`);
+      millSlices.set(name, set);
+    }
+    const multi = new Set<string>();
+    for (const [name, set] of supSlices.entries()) {
+      if (set.size > 1) multi.add(`supplier::${name}`);
+    }
+    for (const [name, set] of millSlices.entries()) {
+      if (set.size > 1) multi.add(`mill::${name}`);
+    }
+    return multi;
+  }, [trimsRows, fabricRows]);
 
   // Active filter chips
   const activeChips = useMemo(() => {
@@ -488,6 +994,8 @@ export default function App() {
       chips.push({ label: `Season: ${filters.season}`, type: 'facet', key: 'season' });
     if (filters.buyer !== 'ALL')
       chips.push({ label: `Buyer: ${filters.buyer}`, type: 'facet', key: 'buyer' });
+    if (filters.sampling !== 'ALL')
+      chips.push({ label: `Sampling: ${filters.sampling}`, type: 'facet', key: 'sampling' });
     if (filters.entity !== 'ALL')
       chips.push({
         label: `${activePage === 'fabric' ? 'Mill' : 'Supplier'}: ${filters.entity}`,
@@ -531,31 +1039,44 @@ export default function App() {
   // Helper: sync mill profile when fabric rows change
   const syncMillsAfterFabricUpdate = useCallback(
     (nextFabricRows: FabricRow[], affectedMills: string[]) => {
-      const uniqueMills = Array.from(new Set(affectedMills.filter(Boolean)));
+      const uniqueMills = Array.from(
+        new Set(affectedMills.map((m) => (m || '').trim()).filter(Boolean))
+      );
       if (uniqueMills.length === 0) return;
 
+      const updatedMillNames: string[] = [];
       setMillProfiles((prev) => {
         const next = { ...prev };
         for (const millName of uniqueMills) {
           const stats = getMillInhouseStats(nextFabricRows, millName);
+          if (stats.totalRows === 0) continue;
           const existing = next[millName] || createDefaultProfile('mill');
           if (stats.allInhouse && stats.latestInhouse) {
             next[millName] = { ...existing, inhouseDate: stats.latestInhouse, reqMade: true };
-          } else if (stats.inhouseRows === 0) {
+            updatedMillNames.push(millName);
+          } else if (stats.inhouseRows === 0 && existing.inhouseDate !== '') {
             next[millName] = { ...existing, inhouseDate: '' };
+            updatedMillNames.push(millName);
           }
         }
-        return next;
+        return updatedMillNames.length > 0 ? next : prev;
       });
+      for (const mName of updatedMillNames) {
+        queueProfileCloudSync('mill', mName);
+      }
     },
-    []
+    [queueProfileCloudSync]
   );
 
   // Navigation & Sidebars
-  const handleSwitchPage = (page: PageId) => {
-    setActivePage(page);
-    setFilters((prev) => ({ ...prev, entity: 'ALL', category: 'ALL' }));
-  };
+  const handleSwitchPage = useCallback(
+    (page: PageId) => {
+      setActivePage(page);
+      setFilters((prev) => ({ ...prev, entity: 'ALL', category: 'ALL' }));
+      queueHeaderCloudSync();
+    },
+    [queueHeaderCloudSync]
+  );
 
   const handleExpandLeft = useCallback(() => {
     if (leftCollapseTimerRef.current) {
@@ -585,398 +1106,1175 @@ export default function App() {
     }, 350);
   }, [leftPinned]);
 
-  const handleTogglePinLeft = () => {
+  const handleTogglePinLeft = useCallback(() => {
     setLeftPinned((prev) => {
       const next = !prev;
       if (next) setLeftExpanded(true);
       return next;
     });
-  };
+  }, []);
 
-  const openRightPanel = (entityType: EntityType, entityName: string, tab: RightPanelTab = 'inDate') => {
-    const key = (entityName || '').trim() || (entityType === 'mill' ? 'Unassigned Mill' : 'Unassigned Supplier');
-    if (entityType === 'mill') {
-      setMillProfiles((prev) => (prev[key] ? prev : { ...prev, [key]: createDefaultProfile('mill') }));
-    } else {
-      setSupplierProfiles((prev) =>
-        prev[key] ? prev : { ...prev, [key]: createDefaultProfile('supplier') }
-      );
-    }
-    setParsedPiItems([]);
-    setRightPanel({ open: true, entityType, entityName: key, activeTab: tab });
-  };
+  const openRightPanel = useCallback(
+    (
+      entityType: EntityType,
+      entityName: string,
+      tab: RightPanelTab = 'inDate',
+      season?: string,
+      buyer?: string
+    ) => {
+      const key =
+        (entityName || '').trim() ||
+        (entityType === 'mill' ? 'Unassigned Mill' : 'Unassigned Supplier');
+      if (entityType === 'mill') {
+        if (!millProfilesRef.current[key]) {
+          setMillProfiles((prev) =>
+            prev[key] ? prev : { ...prev, [key]: createDefaultProfile('mill') }
+          );
+          queueProfileCloudSync('mill', key);
+        }
+      } else {
+        if (!supplierProfilesRef.current[key]) {
+          setSupplierProfiles((prev) =>
+            prev[key] ? prev : { ...prev, [key]: createDefaultProfile('supplier') }
+          );
+          queueProfileCloudSync('supplier', key);
+        }
+      }
+      setParsedPiItems([]);
+      setRightPanel({ open: true, entityType, entityName: key, activeTab: tab, season, buyer });
+    },
+    [queueProfileCloudSync]
+  );
 
-  const handleSetFilter = <K extends keyof FilterState>(key: K, val: FilterState[K]) => {
+  const handleSetFilter = useCallback(<K extends keyof FilterState>(key: K, val: FilterState[K]) => {
     setFilters((prev) => ({ ...prev, [key]: val }));
-  };
+  }, []);
 
-  const handleRemoveChip = (chip: { type: 'global' | 'facet' | 'date' | 'col'; key: string }) => {
-    if (chip.type === 'global') {
-      setFilters((prev) => ({ ...prev, global: '' }));
-    } else if (chip.type === 'date') {
-      setFilters((prev) => ({ ...prev, dateFrom: '', dateTo: '' }));
-    } else if (chip.type === 'col') {
-      setColFilters((prev) => {
-        const next = { ...prev };
-        delete next[chip.key];
-        return next;
-      });
-    } else {
-      setFilters((prev) => ({ ...prev, [chip.key]: 'ALL' }));
-    }
-  };
+  const handleRemoveChip = useCallback(
+    (chip: { type: 'global' | 'facet' | 'date' | 'col'; key: string }) => {
+      if (chip.type === 'global') {
+        setFilters((prev) => ({ ...prev, global: '' }));
+      } else if (chip.type === 'date') {
+        setFilters((prev) => ({ ...prev, dateFrom: '', dateTo: '' }));
+      } else if (chip.type === 'col') {
+        setColFilters((prev) => {
+          const next = { ...prev };
+          delete next[chip.key];
+          return next;
+        });
+      } else {
+        setFilters((prev) => ({ ...prev, [chip.key]: 'ALL' }));
+      }
+    },
+    []
+  );
 
-  const handleClearAllFilters = () => {
+  const handleClearAllFilters = useCallback(() => {
     setFilters(createDefaultFilters());
     setColFilters({});
-  };
+  }, []);
 
-  const handleResetDemoData = () => {
+  const handleResetDemoData = useCallback(() => {
     const demo = buildDemoData();
     setTrimsRows(demo.trimsRows);
     setSupplierProfiles(demo.supplierProfiles);
     setFabricRows(demo.fabricRows);
     setMillProfiles(demo.millProfiles);
+    setTestReportRows(demo.testReportRows);
+    setTestReportExtraCols({ ...EMPTY_EXTRA_COLS });
+    setDeletedIds(EMPTY_TOMBSTONES);
+    deletedIdsRef.current = EMPTY_TOMBSTONES;
+    markUserEdited();
     setSelectedFabricIds([]);
+    setSelectedTrimsIds([]);
+    setSelectedTestReportIds([]);
     setRightPanel((prev) => ({ ...prev, open: false }));
     handleClearAllFilters();
+    queueFabricCloudSync(demo.fabricRows.map((r) => r.id));
+    queueTrimsCloudSync(demo.trimsRows.map((r) => r.id));
+    queueTestReportCloudSync(demo.testReportRows.map((r) => r.id));
+    for (const s of Object.keys(demo.supplierProfiles)) queueProfileCloudSync('supplier', s);
+    for (const m of Object.keys(demo.millProfiles)) queueProfileCloudSync('mill', m);
     showToast('Demo data restored cleanly', 'success');
-  };
+  }, [
+    handleClearAllFilters,
+    markUserEdited,
+    queueFabricCloudSync,
+    queueTrimsCloudSync,
+    queueTestReportCloudSync,
+    queueProfileCloudSync,
+    showToast,
+  ]);
 
-  // Profile Updates & Quick Alert Actions
-  const updateEntityProfileField = <K extends keyof EntityProfile>(
-    entityType: EntityType,
-    entityName: string,
-    field: K,
-    value: EntityProfile[K]
-  ) => {
-    const setter = entityType === 'mill' ? setMillProfiles : setSupplierProfiles;
-    setter((prev) => {
-      const base = prev[entityName] || createDefaultProfile(entityType);
-      return { ...prev, [entityName]: { ...base, [field]: value } };
-    });
-    queueProfileCloudSync(entityType, entityName);
-  };
+  // Profile Updates, Multi-Select Summary Sync & Quick Alert Actions
+  const handleUpdateProfileFieldsForTargets = useCallback(
+    (
+      targets: Array<{ entityType: EntityType; name: string; season?: string; buyer?: string }>,
+      patch: Partial<EntityProfile>,
+      toastLabel?: string
+    ) => {
+      if (targets.length === 0) return;
 
-  const handleQuickMakeReq = (entityType: EntityType, entityName: string) => {
-    updateEntityProfileField(entityType, entityName, 'reqMade', true);
-    showToast(`Inbound checked & requisition marked for ${entityName}`, 'success');
-  };
+      // Single-slice entities write to their base profile key so Trims/Fabric/Alerts stay unified;
+      // Multi-season/buyer entities write to their independent (name, season, buyer) slice key.
+      const patchTargets = targets.map((t) => {
+        const cleanName = (t.name || '').trim();
+        const isMulti = multiSliceEntityKeys.has(`${t.entityType}::${cleanName}`);
+        return isMulti && t.season && t.buyer
+          ? { entityType: t.entityType, name: cleanName, season: t.season, buyer: t.buyer }
+          : { entityType: t.entityType, name: cleanName };
+      });
 
-  const handleQuickMarkEntityInhouse = (entityType: EntityType, entityName: string) => {
-    const setter = entityType === 'mill' ? setMillProfiles : setSupplierProfiles;
-    setter((prev) => {
-      const base = prev[entityName] || createDefaultProfile(entityType);
-      return { ...prev, [entityName]: { ...base, inhouseDate: REF_DATE, reqMade: true } };
-    });
+      const res = applyBulkProfilePatch(
+        supplierProfilesRef.current,
+        millProfilesRef.current,
+        patchTargets,
+        patch
+      );
+      if (res.supplierProfiles !== supplierProfilesRef.current) {
+        supplierProfilesRef.current = res.supplierProfiles;
+        setSupplierProfiles(res.supplierProfiles);
+      }
+      if (res.millProfiles !== millProfilesRef.current) {
+        millProfilesRef.current = res.millProfiles;
+        setMillProfiles(res.millProfiles);
+      }
+      for (const sName of res.updatedSuppliers) queueProfileCloudSync('supplier', sName);
+      for (const mName of res.updatedMills) queueProfileCloudSync('mill', mName);
 
-    if (entityType === 'mill') {
-      setFabricRows((prev) =>
-        prev.map((r) =>
-          (r.mill || '').trim() === entityName && !r.inhouseDate
-            ? autoFillFabricRow(r, fabricBulk, REF_DATE)
-            : r
+      const millRowTargets = targets
+        .filter((t) => t.entityType === 'mill' && t.name.trim())
+        .map((t) => ({ name: t.name.trim(), season: t.season, buyer: t.buyer }));
+
+      if (millRowTargets.length > 0 && typeof patch.actReadyDate === 'string') {
+        const readySync = syncFabricRowsFromMillReadyDate(
+          fabricRowsRef.current,
+          millRowTargets,
+          patch.actReadyDate
+        );
+        if (readySync.changedIds.length > 0) {
+          fabricRowsRef.current = readySync.nextRows;
+          setFabricRows(readySync.nextRows);
+          queueFabricCloudSync(readySync.changedIds);
+        }
+      }
+      if (millRowTargets.length > 0 && typeof patch.inhouseDate === 'string') {
+        const inhouseSync = syncFabricRowsFromMillInhouseDate(
+          fabricRowsRef.current,
+          millRowTargets,
+          patch.inhouseDate,
+          fabricBulkRef.current
+        );
+        if (inhouseSync.changedIds.length > 0) {
+          fabricRowsRef.current = inhouseSync.nextRows;
+          setFabricRows(inhouseSync.nextRows);
+          queueFabricCloudSync(inhouseSync.changedIds);
+          syncMillsAfterFabricUpdate(
+            inhouseSync.nextRows,
+            millRowTargets.map((m) => m.name)
+          );
+        }
+      }
+
+      if (toastLabel) showToast(toastLabel, 'success');
+    },
+    [
+      multiSliceEntityKeys,
+      queueProfileCloudSync,
+      queueFabricCloudSync,
+      syncMillsAfterFabricUpdate,
+      showToast,
+    ]
+  );
+
+  const updateEntityProfileField = useCallback(
+    <K extends keyof EntityProfile>(
+      entityType: EntityType,
+      entityName: string,
+      field: K,
+      value: EntityProfile[K],
+      season?: string,
+      buyer?: string
+    ) => {
+      handleUpdateProfileFieldsForTargets(
+        [{ entityType, name: entityName, season, buyer }],
+        { [field]: value } as Partial<EntityProfile>
+      );
+    },
+    [handleUpdateProfileFieldsForTargets]
+  );
+
+  const handleQuickMakeReqForTargets = useCallback(
+    (targets: Array<{ entityType: EntityType; name: string; season?: string; buyer?: string }>) => {
+      if (targets.length === 0) return;
+      const msg =
+        targets.length === 1
+          ? `Inbound checked & requisition marked for ${targets[0].name}`
+          : `Inbound checked & requisition marked for ${targets.length} selected`;
+      handleUpdateProfileFieldsForTargets(targets, { reqMade: true }, msg);
+    },
+    [handleUpdateProfileFieldsForTargets]
+  );
+
+  const handleQuickMakeReq = useCallback(
+    (entityType: EntityType, entityName: string, season?: string, buyer?: string) => {
+      handleQuickMakeReqForTargets([{ entityType, name: entityName, season, buyer }]);
+    },
+    [handleQuickMakeReqForTargets]
+  );
+
+  const handleQuickMarkInhouseForTargets = useCallback(
+    (
+      targets: Array<{ entityType: EntityType; name: string; season?: string; buyer?: string }>,
+      inhouseDate?: string
+    ) => {
+      if (targets.length === 0) return;
+      const dateToApply = inhouseDate || REF_DATE;
+      const msg =
+        targets.length === 1
+          ? `${targets[0].name} marked Inhouse (${dateToApply})`
+          : `Marked ${targets.length} selected suppliers/mills Inhouse (${dateToApply})`;
+      handleUpdateProfileFieldsForTargets(
+        targets,
+        { inhouseDate: dateToApply, reqMade: true },
+        msg
+      );
+    },
+    [handleUpdateProfileFieldsForTargets]
+  );
+
+  const handleQuickClearInhouseForTargets = useCallback(
+    (targets: Array<{ entityType: EntityType; name: string; season?: string; buyer?: string }>) => {
+      if (targets.length === 0) return;
+      const msg =
+        targets.length === 1
+          ? `Cleared Inhouse status for ${targets[0].name}`
+          : `Cleared Inhouse status for ${targets.length} selected`;
+      handleUpdateProfileFieldsForTargets(targets, { inhouseDate: '' }, msg);
+    },
+    [handleUpdateProfileFieldsForTargets]
+  );
+
+  const handleQuickMarkEntityInhouse = useCallback(
+    (entityType: EntityType, entityName: string, season?: string, buyer?: string) => {
+      handleQuickMarkInhouseForTargets([{ entityType, name: entityName, season, buyer }], REF_DATE);
+    },
+    [handleQuickMarkInhouseForTargets]
+  );
+
+  const handleRenameEntity = useCallback(
+    (entityType: EntityType, oldName: string, newName: string) => {
+      const res = renameEntityAcrossRows(
+        entityType,
+        oldName,
+        newName,
+        trimsRowsRef.current,
+        fabricRowsRef.current,
+        supplierProfilesRef.current,
+        millProfilesRef.current
+      );
+      if (res.finalName === (oldName || '').trim()) return;
+
+      if (res.trimsRows !== trimsRowsRef.current) {
+        trimsRowsRef.current = res.trimsRows;
+        setTrimsRows(res.trimsRows);
+        queueTrimsCloudSync(res.changedRowIds);
+      }
+      if (res.fabricRows !== fabricRowsRef.current) {
+        fabricRowsRef.current = res.fabricRows;
+        setFabricRows(res.fabricRows);
+        queueFabricCloudSync(res.changedRowIds);
+      }
+      if (res.supplierProfiles !== supplierProfilesRef.current) {
+        supplierProfilesRef.current = res.supplierProfiles;
+        setSupplierProfiles(res.supplierProfiles);
+      }
+      if (res.millProfiles !== millProfilesRef.current) {
+        millProfilesRef.current = res.millProfiles;
+        setMillProfiles(res.millProfiles);
+      }
+      queueProfileCloudSync(entityType, res.finalName);
+
+      setRightPanel((prev) =>
+        prev.open && prev.entityType === entityType && prev.entityName === oldName
+          ? { ...prev, entityName: res.finalName }
+          : prev
+      );
+      const oldKey = makeEntityKey(entityType, oldName);
+      const newKey = makeEntityKey(entityType, res.finalName);
+      const oldSlicePrefix = `${oldKey}::`;
+      const newSlicePrefix = `${newKey}::`;
+      setSelectedSummaryKeys((prev) =>
+        prev.map((k) =>
+          k === oldKey
+            ? newKey
+            : k.startsWith(oldSlicePrefix)
+              ? `${newSlicePrefix}${k.slice(oldSlicePrefix.length)}`
+              : k
         )
       );
-    }
-    showToast(`${entityName} marked Inhouse (${REF_DATE})`, 'success');
-  };
+      showToast(`Renamed ${oldName} → ${res.finalName} across ${res.changedRowIds.length} rows`, 'success');
+    },
+    [queueTrimsCloudSync, queueFabricCloudSync, queueProfileCloudSync, showToast]
+  );
 
-  // Fabric Grid Handlers
-  const handleToggleFabricRowSelect = (rowId: string, checked: boolean) => {
-    setSelectedFabricIds((prev) => {
-      const set = new Set(prev);
-      if (checked) set.add(rowId);
-      else set.delete(rowId);
-      return Array.from(set);
-    });
+  const handleToggleSummarySelectKey = useCallback((key: string, checked: boolean) => {
+    setSelectedSummaryKeys((prev) => toggleIdSelection(prev, key, checked));
+  }, []);
 
-    if (checked && fabricBulk.autoFillOnCheck) {
-      let toastText = '';
-      let affectedMill = '';
-      const nextRows = fabricRows.map((r) => {
-        if (r.id !== rowId) return r;
-        const filled = autoFillFabricRow(r, fabricBulk, REF_DATE);
-        affectedMill = filled.mill;
-        toastText = `Auto-filled Inhouse (${filled.inhouseDate} · ${filled.receivedBy} · ${filled.receivingQty} ${filled.unitsToBook})`;
-        return filled;
+  const handleToggleSummarySelectAllVisible = useCallback((keys: string[], checked: boolean) => {
+    setSelectedSummaryKeys((prev) => toggleGroupSelection(prev, keys, checked));
+  }, []);
+
+  const handleClearSummarySelection = useCallback(() => {
+    setSelectedSummaryKeys([]);
+  }, []);
+
+  // Fabric Grid Handlers (stable callbacks using functional updaters so unchanged rows don't re-render)
+  const handleToggleFabricRowSelect = useCallback(
+    (rowId: string, checked: boolean) => {
+      setSelectedFabricIds((prev) => {
+        const set = new Set(prev);
+        if (checked) set.add(rowId);
+        else set.delete(rowId);
+        return Array.from(set);
       });
-      setFabricRows(nextRows);
-      syncMillsAfterFabricUpdate(nextRows, [affectedMill]);
-      if (toastText) showToast(toastText, 'success');
-    }
-  };
 
-  const handleToggleFabricMillSelect = (millName: string, checked: boolean) => {
-    const visibleInMill = filteredFabricRows.filter((r) => (r.mill || '').trim() === millName);
-    const visibleIds = new Set(visibleInMill.map((r) => r.id));
-
-    setSelectedFabricIds((prev) => {
-      const set = new Set(prev);
-      for (const id of visibleIds) {
-        if (checked) set.add(id);
-        else set.delete(id);
+      const bulk = fabricBulkRef.current;
+      if (checked && bulk.autoFillOnCheck) {
+        let toastText = '';
+        let affectedMill = '';
+        setFabricRows((prev) => {
+          const nextRows = prev.map((r) => {
+            if (r.id !== rowId) return r;
+            const filled = autoFillFabricRow(r, bulk, REF_DATE);
+            affectedMill = filled.mill;
+            toastText = `Auto-filled Inhouse (${filled.inhouseDate} · ${filled.receivedBy} · ${filled.receivingQty} ${filled.unitsToBook})`;
+            return filled;
+          });
+          syncMillsAfterFabricUpdate(nextRows, [affectedMill]);
+          return nextRows;
+        });
+        queueFabricCloudSync([rowId]);
+        if (toastText) showToast(toastText, 'success');
       }
-      return Array.from(set);
-    });
+    },
+    [queueFabricCloudSync, syncMillsAfterFabricUpdate, showToast]
+  );
 
-    if (checked && fabricBulk.autoFillOnCheck && visibleIds.size > 0) {
-      const nextRows = fabricRows.map((r) =>
-        visibleIds.has(r.id) ? autoFillFabricRow(r, fabricBulk, REF_DATE) : r
-      );
-      setFabricRows(nextRows);
-      syncMillsAfterFabricUpdate(nextRows, [millName]);
-      showToast(`Auto-filled Inhouse for ${visibleIds.size} rows in ${millName}`, 'success');
-    }
-  };
-
-  const handleToggleSelectAllFabric = (checked: boolean) => {
-    if (!checked) {
-      setSelectedFabricIds([]);
-      return;
-    }
-    const visibleIds = new Set(filteredFabricRows.map((r) => r.id));
-    setSelectedFabricIds(Array.from(visibleIds));
-    if (fabricBulk.autoFillOnCheck && visibleIds.size > 0) {
-      const affected: string[] = [];
-      const nextRows = fabricRows.map((r) => {
-        if (!visibleIds.has(r.id)) return r;
-        affected.push(r.mill);
-        return autoFillFabricRow(r, fabricBulk, REF_DATE);
+  const handleToggleFabricGroupSelect = useCallback(
+    (rowIds: string[], checked: boolean) => {
+      const targetSet = new Set(rowIds);
+      setSelectedFabricIds((prev) => {
+        const set = new Set(prev);
+        for (const id of targetSet) {
+          if (checked) set.add(id);
+          else set.delete(id);
+        }
+        return Array.from(set);
       });
-      setFabricRows(nextRows);
-      syncMillsAfterFabricUpdate(nextRows, affected);
-      showToast(`Auto-filled Inhouse for all ${visibleIds.size} visible fabric rows`, 'success');
-    }
-  };
 
-  const handleApplyBulkSelected = () => {
+      const bulk = fabricBulkRef.current;
+      if (checked && bulk.autoFillOnCheck && targetSet.size > 0) {
+        const affected: string[] = [];
+        setFabricRows((prev) => {
+          const nextRows = prev.map((r) => {
+            if (!targetSet.has(r.id)) return r;
+            affected.push(r.mill);
+            return autoFillFabricRow(r, bulk, REF_DATE);
+          });
+          syncMillsAfterFabricUpdate(nextRows, affected);
+          return nextRows;
+        });
+        queueFabricCloudSync(Array.from(targetSet));
+        showToast(`Auto-filled Inhouse for ${targetSet.size} section rows`, 'success');
+      }
+    },
+    [queueFabricCloudSync, syncMillsAfterFabricUpdate, showToast]
+  );
+
+  const handleToggleFabricMillSelect = useCallback(
+    (millName: string, checked: boolean) => {
+      const visibleInMill = filteredFabricRows.filter((r) => (r.mill || '').trim() === millName);
+      handleToggleFabricGroupSelect(
+        visibleInMill.map((r) => r.id),
+        checked
+      );
+    },
+    [filteredFabricRows, handleToggleFabricGroupSelect]
+  );
+
+  const handleToggleSelectAllFabric = useCallback(
+    (checked: boolean) => {
+      if (!checked) {
+        setSelectedFabricIds([]);
+        return;
+      }
+      const visibleIds = new Set(filteredFabricRows.map((r) => r.id));
+      setSelectedFabricIds(Array.from(visibleIds));
+      const bulk = fabricBulkRef.current;
+      if (bulk.autoFillOnCheck && visibleIds.size > 0) {
+        const affected: string[] = [];
+        setFabricRows((prev) => {
+          const nextRows = prev.map((r) => {
+            if (!visibleIds.has(r.id)) return r;
+            affected.push(r.mill);
+            return autoFillFabricRow(r, bulk, REF_DATE);
+          });
+          syncMillsAfterFabricUpdate(nextRows, affected);
+          return nextRows;
+        });
+        queueFabricCloudSync(Array.from(visibleIds));
+        showToast(`Auto-filled Inhouse for all ${visibleIds.size} visible fabric rows`, 'success');
+      }
+    },
+    [filteredFabricRows, queueFabricCloudSync, syncMillsAfterFabricUpdate, showToast]
+  );
+
+  const handleSelectAllFabricVisibleOnly = useCallback(() => {
+    setSelectedFabricIds(selectAllVisibleIds(filteredFabricRows));
+  }, [filteredFabricRows]);
+
+  const handleApplyBulkSelected = useCallback(() => {
     if (selectedFabricIds.length === 0) return;
     const selSet = new Set(selectedFabricIds);
     const affected: string[] = [];
-    const nextRows = fabricRows.map((r) => {
-      if (!selSet.has(r.id)) return r;
-      affected.push(r.mill);
-      return autoFillFabricRow(r, fabricBulk, REF_DATE);
+    const bulk = fabricBulkRef.current;
+    setFabricRows((prev) => {
+      const nextRows = prev.map((r) => {
+        if (!selSet.has(r.id)) return r;
+        affected.push(r.mill);
+        return autoFillFabricRow(r, bulk, REF_DATE);
+      });
+      syncMillsAfterFabricUpdate(nextRows, affected);
+      return nextRows;
     });
-    setFabricRows(nextRows);
-    syncMillsAfterFabricUpdate(nextRows, affected);
+    queueFabricCloudSync(Array.from(selSet));
     showToast(
       `Inhouse Date, Receiver, Qty & Quality applied to ${selSet.size} selected rows`,
       'success'
     );
-  };
+  }, [selectedFabricIds, queueFabricCloudSync, syncMillsAfterFabricUpdate, showToast]);
 
-  const handleClearInhouseSelected = () => {
+  const handleClearInhouseSelected = useCallback(() => {
     if (selectedFabricIds.length === 0) return;
     const selSet = new Set(selectedFabricIds);
     const affected: string[] = [];
-    const nextRows = fabricRows.map((r) => {
-      if (!selSet.has(r.id)) return r;
-      affected.push(r.mill);
-      return clearFabricRowInhouse(r);
+    setFabricRows((prev) => {
+      const nextRows = prev.map((r) => {
+        if (!selSet.has(r.id)) return r;
+        affected.push(r.mill);
+        return clearFabricRowInhouse(r);
+      });
+      syncMillsAfterFabricUpdate(nextRows, affected);
+      return nextRows;
     });
-    setFabricRows(nextRows);
-    syncMillsAfterFabricUpdate(nextRows, affected);
+    queueFabricCloudSync(Array.from(selSet));
     showToast(`Cleared Inhouse data for ${selSet.size} rows`);
-  };
+  }, [selectedFabricIds, queueFabricCloudSync, syncMillsAfterFabricUpdate, showToast]);
 
-  const handleToggleFabricQuickInhouse = (rowId: string, checked: boolean) => {
-    let targetLabel = '';
-    let targetMill = '';
-    let filledMeta = '';
-    const nextRows = fabricRows.map((r) => {
-      if (r.id !== rowId) return r;
-      targetLabel = r.materialCode || r.pc5 || r.id;
-      targetMill = r.mill;
-      if (checked) {
-        const filled = autoFillFabricRow(r, fabricBulk, REF_DATE);
-        filledMeta = `${filled.receivedBy}, ${filled.receivingQuality}`;
-        return filled;
+  const handleToggleFabricQuickInhouse = useCallback(
+    (rowId: string, checked: boolean) => {
+      const bulk = fabricBulkRef.current;
+      let targetLabel = '';
+      let targetMill = '';
+      let filledMeta = '';
+      setFabricRows((prev) => {
+        const nextRows = prev.map((r) => {
+          if (r.id !== rowId) return r;
+          targetLabel = r.materialCode || r.pc5 || r.id;
+          targetMill = r.mill;
+          if (checked) {
+            const filled = autoFillFabricRow(r, bulk, REF_DATE);
+            filledMeta = `${filled.receivedBy}, ${filled.receivingQuality}`;
+            return filled;
+          }
+          return clearFabricRowInhouse(r);
+        });
+        syncMillsAfterFabricUpdate(nextRows, [targetMill]);
+        return nextRows;
+      });
+      queueFabricCloudSync([rowId]);
+      if (checked) showToast(`Inhouse filled: ${targetLabel} (${filledMeta})`, 'success');
+      else showToast(`Inhouse cleared for ${targetLabel}`);
+    },
+    [queueFabricCloudSync, syncMillsAfterFabricUpdate, showToast]
+  );
+
+  const handleUpdateFabricCell = useCallback(
+    <K extends keyof FabricRow>(rowId: string, field: K, value: FabricRow[K]) => {
+      const bulk = fabricBulkRef.current;
+      const shouldSyncMill = ['inhouseDate', 'receivingQty', 'bookingQty', 'mill'].includes(
+        String(field)
+      );
+      setFabricRows((prev) => {
+        const affectedMills: string[] = [];
+        const nextRows = prev.map((r) => {
+          if (r.id !== rowId) return r;
+          affectedMills.push(r.mill);
+          const updated: FabricRow = { ...r, [field]: value };
+          if (field === 'inhouseDate' && value) {
+            if (!updated.receivedBy) updated.receivedBy = bulk.personName || 'Rahat';
+            if (updated.receivingQty === '' || updated.receivingQty === null) {
+              updated.receivingQty = updated.bookingQty;
+            }
+            if (!updated.receivingQuality || updated.receivingQuality === 'Pending QC') {
+              updated.receivingQuality = bulk.quality || 'Pass / OK';
+            }
+            updated.rowColor = 'green';
+          }
+          if (field === 'mill' && typeof value === 'string') {
+            affectedMills.push(value);
+          }
+          return updated;
+        });
+        if (shouldSyncMill) syncMillsAfterFabricUpdate(nextRows, affectedMills);
+        return nextRows;
+      });
+      queueFabricCloudSync([rowId]);
+    },
+    [queueFabricCloudSync, syncMillsAfterFabricUpdate]
+  );
+
+  const handleCycleFabricFlag = useCallback(
+    (rowId: string) => {
+      const order: RowColor[] = ['default', 'green', 'red'];
+      setFabricRows((prev) =>
+        prev.map((r) =>
+          r.id === rowId ? { ...r, rowColor: order[(order.indexOf(r.rowColor) + 1) % 3] } : r
+        )
+      );
+      queueFabricCloudSync([rowId]);
+    },
+    [queueFabricCloudSync]
+  );
+
+  const handleAddFabricRowForMill = useCallback(
+    (millName: string) => {
+      const mill = millName || 'New Mill';
+      const newRow: FabricRow = {
+        id: genId('f'),
+        rowColor: 'default',
+        season: filters.season !== 'ALL' ? filters.season : 'H2 2027',
+        buyer: filters.buyer !== 'ALL' ? filters.buyer : "Levi's",
+        sampling: filters.sampling !== 'ALL' ? filters.sampling : 'Proto',
+        pc5: '',
+        colorwayCode: '',
+        gender: 'Mens',
+        contentDesc: '',
+        materialCode: '',
+        lookColor: '',
+        mill,
+        unitsToBook: 'YDS',
+        bookingQty: 0,
+        update: 'New Entry',
+        readyDate: '',
+        inhouseDate: '',
+        receivedBy: '',
+        receivingQty: '',
+        receivingQuality: 'Pending QC',
+      };
+      setFabricRows((prev) => [newRow, ...prev]);
+      if (!millProfilesRef.current[mill]) {
+        setMillProfiles((prev) =>
+          prev[mill] ? prev : { ...prev, [mill]: createDefaultProfile('mill') }
+        );
+        queueProfileCloudSync('mill', mill);
       }
-      return clearFabricRowInhouse(r);
-    });
-    setFabricRows(nextRows);
-    syncMillsAfterFabricUpdate(nextRows, [targetMill]);
-    if (checked) showToast(`Inhouse filled: ${targetLabel} (${filledMeta})`, 'success');
-    else showToast(`Inhouse cleared for ${targetLabel}`);
-  };
+      queueFabricCloudSync([newRow.id]);
+      showToast(`Added fabric row under ${mill}`, 'success');
+    },
+    [
+      filters.season,
+      filters.buyer,
+      filters.sampling,
+      queueFabricCloudSync,
+      queueProfileCloudSync,
+      showToast,
+    ]
+  );
 
-  const handleUpdateFabricCell = <K extends keyof FabricRow>(
-    rowId: string,
-    field: K,
-    value: FabricRow[K]
-  ) => {
-    const affectedMills: string[] = [];
-    const nextRows = fabricRows.map((r) => {
-      if (r.id !== rowId) return r;
-      affectedMills.push(r.mill);
-      const updated: FabricRow = { ...r, [field]: value };
-      if (field === 'inhouseDate' && value) {
-        if (!updated.receivedBy) updated.receivedBy = fabricBulk.personName || 'Rahat';
-        if (updated.receivingQty === '' || updated.receivingQty === null) {
-          updated.receivingQty = updated.bookingQty;
+  const handleAddFabricRowForSection = useCallback(
+    (buyer: string, season: string, sampling: string) => {
+      const mill = filters.entity !== 'ALL' ? filters.entity : 'Akij';
+      const newRow: FabricRow = {
+        id: genId('f'),
+        rowColor: 'default',
+        season: season || 'H2 2027',
+        buyer: buyer || "Levi's",
+        sampling: sampling || 'Proto',
+        pc5: '',
+        colorwayCode: '',
+        gender: 'Mens',
+        contentDesc: '',
+        materialCode: '',
+        lookColor: '',
+        mill,
+        unitsToBook: 'YDS',
+        bookingQty: 0,
+        update: 'New Entry',
+        readyDate: '',
+        inhouseDate: '',
+        receivedBy: '',
+        receivingQty: '',
+        receivingQuality: 'Pending QC',
+      };
+      setFabricRows((prev) => [newRow, ...prev]);
+      if (!millProfilesRef.current[mill]) {
+        setMillProfiles((prev) =>
+          prev[mill] ? prev : { ...prev, [mill]: createDefaultProfile('mill') }
+        );
+        queueProfileCloudSync('mill', mill);
+      }
+      queueFabricCloudSync([newRow.id]);
+      showToast(`Added fabric row to ${buyer} · ${season} · ${sampling}`, 'success');
+    },
+    [filters.entity, queueFabricCloudSync, queueProfileCloudSync, showToast]
+  );
+
+  const handleDeleteFabricRow = useCallback(
+    (rowId: string) => {
+      setFabricRows((prev) => {
+        const target = prev.find((r) => r.id === rowId);
+        const nextRows = prev.filter((r) => r.id !== rowId);
+        if (target) syncMillsAfterFabricUpdate(nextRows, [target.mill]);
+        return nextRows;
+      });
+      setSelectedFabricIds((prev) => prev.filter((id) => id !== rowId));
+      addDeletedTombstones('fabric', [rowId]);
+      pendingCloudQueueRef.current.fabricIds.delete(rowId);
+      if (fbUserRef.current && knownFabricIdsRef.current.has(rowId)) {
+        pendingCloudQueueRef.current.deleteFabricIds.add(rowId);
+        scheduleCloudFlush();
+      }
+      showToast('Fabric row deleted');
+    },
+    [addDeletedTombstones, scheduleCloudFlush, syncMillsAfterFabricUpdate, showToast]
+  );
+
+  const deleteFabricIdsBatch = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const targetSet = new Set(ids);
+      const deletedSnapshot = removeIdsFromRows(fabricRowsRef.current, targetSet).deleted;
+      setFabricRows((prev) => {
+        const { remaining, deleted } = removeIdsFromRows(prev, targetSet);
+        if (deleted.length > 0) {
+          syncMillsAfterFabricUpdate(
+            remaining,
+            deleted.map((r) => r.mill)
+          );
         }
-        if (!updated.receivingQuality || updated.receivingQuality === 'Pending QC') {
-          updated.receivingQuality = fabricBulk.quality || 'Pass / OK';
+        return remaining;
+      });
+
+      setSelectedFabricIds((prev) => prev.filter((id) => !targetSet.has(id)));
+      addDeletedTombstones('fabric', ids);
+      for (const id of targetSet) {
+        pendingCloudQueueRef.current.fabricIds.delete(id);
+        if (fbUserRef.current && knownFabricIdsRef.current.has(id)) {
+          pendingCloudQueueRef.current.deleteFabricIds.add(id);
         }
-        updated.rowColor = 'green';
       }
-      if (field === 'mill' && typeof value === 'string') {
-        affectedMills.push(value);
+      if (fbUserRef.current) scheduleCloudFlush();
+
+      if (deletedSnapshot.length > 0) {
+        showToast(
+          `Deleted ${deletedSnapshot.length} fabric row${deletedSnapshot.length === 1 ? '' : 's'}`,
+          'info',
+          {
+            label: 'Undo',
+            onAction: () => {
+              const restoredIds = deletedSnapshot.map((r) => r.id);
+              clearDeletedTombstones('fabric', restoredIds);
+              setFabricRows((prev) => {
+                const existingIds = new Set(prev.map((r) => r.id));
+                const restored = deletedSnapshot.filter((r) => !existingIds.has(r.id));
+                const nextRows = [...restored, ...prev];
+                syncMillsAfterFabricUpdate(
+                  nextRows,
+                  restored.map((r) => r.mill)
+                );
+                return nextRows;
+              });
+              queueFabricCloudSync(restoredIds);
+              showToast(`Restored ${deletedSnapshot.length} fabric rows`, 'success');
+            },
+          }
+        );
       }
-      return updated;
-    });
-    setFabricRows(nextRows);
-    queueFabricCloudSync([rowId]);
-    if (['inhouseDate', 'receivingQty', 'bookingQty', 'mill'].includes(String(field))) {
-      syncMillsAfterFabricUpdate(nextRows, affectedMills);
-    }
-  };
+    },
+    [
+      addDeletedTombstones,
+      clearDeletedTombstones,
+      queueFabricCloudSync,
+      scheduleCloudFlush,
+      syncMillsAfterFabricUpdate,
+      showToast,
+    ]
+  );
 
-  const handleCycleFabricFlag = (rowId: string) => {
-    const order: RowColor[] = ['default', 'green', 'red'];
-    setFabricRows((prev) =>
-      prev.map((r) =>
-        r.id === rowId ? { ...r, rowColor: order[(order.indexOf(r.rowColor) + 1) % 3] } : r
-      )
-    );
-    queueFabricCloudSync([rowId]);
-  };
+  const handleDeleteSelectedFabric = useCallback(() => {
+    deleteFabricIdsBatch(selectedFabricIds);
+  }, [deleteFabricIdsBatch, selectedFabricIds]);
 
-  const handleAddFabricRowForMill = (millName: string) => {
-    const mill = millName || 'New Mill';
-    const newRow: FabricRow = {
-      id: genId('f'),
-      rowColor: 'default',
-      season: filters.season !== 'ALL' ? filters.season : 'H2 2027',
-      buyer: filters.buyer !== 'ALL' ? filters.buyer : "Levi's",
-      pc5: '',
-      colorwayCode: '',
-      gender: 'Mens',
-      contentDesc: '',
-      materialCode: '',
-      lookColor: '',
-      mill,
-      unitsToBook: 'YDS',
-      bookingQty: 0,
-      update: 'New Entry',
-      readyDate: '',
-      inhouseDate: '',
-      receivedBy: '',
-      receivingQty: '',
-      receivingQuality: 'Pending QC',
-    };
-    setFabricRows((prev) => [newRow, ...prev]);
-    setMillProfiles((prev) =>
-      prev[mill] ? prev : { ...prev, [mill]: createDefaultProfile('mill') }
-    );
-    queueFabricCloudSync([newRow.id]);
-    showToast(`Added fabric row under ${mill}`, 'success');
-  };
-
-  const handleDeleteFabricRow = (rowId: string) => {
-    const target = fabricRows.find((r) => r.id === rowId);
-    const nextRows = fabricRows.filter((r) => r.id !== rowId);
-    setFabricRows(nextRows);
-    setSelectedFabricIds((prev) => prev.filter((id) => id !== rowId));
-    if (target) syncMillsAfterFabricUpdate(nextRows, [target.mill]);
-    if (fbUser && hasWorkspaceDocRef.current) {
-      void deleteFabricRowFromCloud(fbUser.uid, rowId, knownFabricIdsRef.current);
-    }
-    showToast('Fabric row deleted');
-  };
+  const handleDeleteAllVisibleFabric = useCallback(() => {
+    deleteFabricIdsBatch(selectAllVisibleIds(filteredFabricRows));
+  }, [deleteFabricIdsBatch, filteredFabricRows]);
 
   // Trims Grid Handlers
-  const handleUpdateTrimsCell = <K extends keyof TrimsRow>(
-    rowId: string,
-    field: K,
-    value: TrimsRow[K]
-  ) => {
-    setTrimsRows((prev) =>
-      prev.map((r) => {
-        if (r.id !== rowId) return r;
-        const updated: TrimsRow = { ...r, [field]: value };
-        if (field === 'gmtsQty' || field === 'qtyPerGmts') {
-          updated.qty = calculateTrimsQty(Number(updated.gmtsQty) || 0, Number(updated.qtyPerGmts) || 0);
+  const handleUpdateTrimsCell = useCallback(
+    <K extends keyof TrimsRow>(rowId: string, field: K, value: TrimsRow[K]) => {
+      setTrimsRows((prev) =>
+        prev.map((r) => {
+          if (r.id !== rowId) return r;
+          const updated: TrimsRow = { ...r, [field]: value };
+          if (field === 'gmtsQty' || field === 'qtyPerGmts') {
+            updated.qty = calculateTrimsQty(
+              Number(updated.gmtsQty) || 0,
+              Number(updated.qtyPerGmts) || 0
+            );
+          }
+          return updated;
+        })
+      );
+      queueTrimsCloudSync([rowId]);
+    },
+    [queueTrimsCloudSync]
+  );
+
+  const handleCycleTrimsFlag = useCallback(
+    (rowId: string) => {
+      const order: RowColor[] = ['default', 'green', 'red'];
+      setTrimsRows((prev) =>
+        prev.map((r) =>
+          r.id === rowId ? { ...r, rowColor: order[(order.indexOf(r.rowColor) + 1) % 3] } : r
+        )
+      );
+      queueTrimsCloudSync([rowId]);
+    },
+    [queueTrimsCloudSync]
+  );
+
+  const handleAddTrimsRowForSupplier = useCallback(
+    (supName: string) => {
+      const supplier = supName || 'NEW SUPPLIER';
+      const newRow: TrimsRow = {
+        id: genId('t'),
+        rowColor: 'default',
+        season: filters.season !== 'ALL' ? filters.season : 'S3 2027',
+        buyer: filters.buyer !== 'ALL' ? filters.buyer : "Levi's",
+        sampling: filters.sampling !== 'ALL' ? filters.sampling : 'Proto',
+        supplier,
+        itemName: 'MAIN LABEL',
+        itemCode: '',
+        materialDesc: '',
+        color: '',
+        gender: 'Mens',
+        measurement: '',
+        gmtsQty: 1000,
+        qtyPerGmts: 1,
+        qty: 1000,
+        estBookingQty: 1050,
+        actBookingQty: 1050,
+        storeComments: '',
+        bookingDate: REF_DATE,
+      };
+      setTrimsRows((prev) => [newRow, ...prev]);
+      if (!supplierProfilesRef.current[supplier]) {
+        setSupplierProfiles((prev) =>
+          prev[supplier] ? prev : { ...prev, [supplier]: createDefaultProfile('supplier') }
+        );
+        queueProfileCloudSync('supplier', supplier);
+      }
+      queueTrimsCloudSync([newRow.id]);
+      showToast(`Added trim row under ${supplier}`, 'success');
+    },
+    [
+      filters.season,
+      filters.buyer,
+      filters.sampling,
+      queueProfileCloudSync,
+      queueTrimsCloudSync,
+      showToast,
+    ]
+  );
+
+  const handleAddTrimsRowForSection = useCallback(
+    (buyer: string, season: string, sampling: string) => {
+      const supplier = filters.entity !== 'ALL' ? filters.entity : 'AD BD';
+      const newRow: TrimsRow = {
+        id: genId('t'),
+        rowColor: 'default',
+        season: season || 'S3 2027',
+        buyer: buyer || "Levi's",
+        sampling: sampling || 'Proto',
+        supplier,
+        itemName: 'MAIN LABEL',
+        itemCode: '',
+        materialDesc: '',
+        color: '',
+        gender: 'Mens',
+        measurement: '',
+        gmtsQty: 1000,
+        qtyPerGmts: 1,
+        qty: 1000,
+        estBookingQty: 1050,
+        actBookingQty: 1050,
+        storeComments: '',
+        bookingDate: REF_DATE,
+      };
+      setTrimsRows((prev) => [newRow, ...prev]);
+      if (!supplierProfilesRef.current[supplier]) {
+        setSupplierProfiles((prev) =>
+          prev[supplier] ? prev : { ...prev, [supplier]: createDefaultProfile('supplier') }
+        );
+        queueProfileCloudSync('supplier', supplier);
+      }
+      queueTrimsCloudSync([newRow.id]);
+      showToast(`Added trim item to ${buyer} · ${season} · ${sampling}`, 'success');
+    },
+    [filters.entity, queueProfileCloudSync, queueTrimsCloudSync, showToast]
+  );
+
+  const handleToggleTrimsRowSelect = useCallback((rowId: string, checked: boolean) => {
+    setSelectedTrimsIds((prev) => toggleIdSelection(prev, rowId, checked));
+  }, []);
+
+  const handleToggleTrimsGroupSelect = useCallback((rowIds: string[], checked: boolean) => {
+    setSelectedTrimsIds((prev) => toggleGroupSelection(prev, rowIds, checked));
+  }, []);
+
+  const handleSelectAllTrimsVisible = useCallback(() => {
+    setSelectedTrimsIds(selectAllVisibleIds(filteredTrimsRows));
+  }, [filteredTrimsRows]);
+
+  const handleClearTrimsSelection = useCallback(() => {
+    setSelectedTrimsIds([]);
+  }, []);
+
+  const handleDeleteTrimsRow = useCallback(
+    (rowId: string) => {
+      setTrimsRows((prev) => prev.filter((r) => r.id !== rowId));
+      setSelectedTrimsIds((prev) => prev.filter((id) => id !== rowId));
+      addDeletedTombstones('trims', [rowId]);
+      pendingCloudQueueRef.current.trimsIds.delete(rowId);
+      if (fbUserRef.current && knownTrimsIdsRef.current.has(rowId)) {
+        pendingCloudQueueRef.current.deleteTrimsIds.add(rowId);
+        scheduleCloudFlush();
+      }
+      showToast('Trim row deleted');
+    },
+    [addDeletedTombstones, scheduleCloudFlush, showToast]
+  );
+
+  const deleteTrimsIdsBatch = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const targetSet = new Set(ids);
+      const deletedSnapshot = removeIdsFromRows(trimsRowsRef.current, targetSet).deleted;
+      setTrimsRows((prev) => removeIdsFromRows(prev, targetSet).remaining);
+      setSelectedTrimsIds((prev) => prev.filter((id) => !targetSet.has(id)));
+      addDeletedTombstones('trims', ids);
+      for (const id of targetSet) {
+        pendingCloudQueueRef.current.trimsIds.delete(id);
+        if (fbUserRef.current && knownTrimsIdsRef.current.has(id)) {
+          pendingCloudQueueRef.current.deleteTrimsIds.add(id);
         }
-        return updated;
-      })
-    );
-    queueTrimsCloudSync([rowId]);
-  };
+      }
+      if (fbUserRef.current) scheduleCloudFlush();
 
-  const handleCycleTrimsFlag = (rowId: string) => {
-    const order: RowColor[] = ['default', 'green', 'red'];
-    setTrimsRows((prev) =>
-      prev.map((r) =>
-        r.id === rowId ? { ...r, rowColor: order[(order.indexOf(r.rowColor) + 1) % 3] } : r
-      )
-    );
-    queueTrimsCloudSync([rowId]);
-  };
+      if (deletedSnapshot.length > 0) {
+        showToast(
+          `Deleted ${deletedSnapshot.length} trim item${deletedSnapshot.length === 1 ? '' : 's'}`,
+          'info',
+          {
+            label: 'Undo',
+            onAction: () => {
+              const restoredIds = deletedSnapshot.map((r) => r.id);
+              clearDeletedTombstones('trims', restoredIds);
+              setTrimsRows((prev) => {
+                const existingIds = new Set(prev.map((r) => r.id));
+                const restored = deletedSnapshot.filter((r) => !existingIds.has(r.id));
+                return [...restored, ...prev];
+              });
+              queueTrimsCloudSync(restoredIds);
+              showToast(`Restored ${deletedSnapshot.length} trim items`, 'success');
+            },
+          }
+        );
+      }
+    },
+    [addDeletedTombstones, clearDeletedTombstones, queueTrimsCloudSync, scheduleCloudFlush, showToast]
+  );
 
-  const handleAddTrimsRowForSupplier = (supName: string) => {
-    const supplier = supName || 'NEW SUPPLIER';
-    const newRow: TrimsRow = {
-      id: genId('t'),
-      rowColor: 'default',
-      season: filters.season !== 'ALL' ? filters.season : 'S3 2027',
-      buyer: filters.buyer !== 'ALL' ? filters.buyer : "Levi's",
-      supplier,
-      itemName: 'MAIN LABEL',
-      itemCode: '',
-      materialDesc: '',
-      color: '',
-      gender: 'Mens',
-      measurement: '',
-      gmtsQty: 1000,
-      qtyPerGmts: 1,
-      qty: 1000,
-      estBookingQty: 1050,
-      actBookingQty: 1050,
-      storeComments: '',
-      bookingDate: REF_DATE,
-    };
-    setTrimsRows((prev) => [newRow, ...prev]);
-    setSupplierProfiles((prev) =>
-      prev[supplier] ? prev : { ...prev, [supplier]: createDefaultProfile('supplier') }
-    );
-    queueTrimsCloudSync([newRow.id]);
-    showToast(`Added trim row under ${supplier}`, 'success');
-  };
+  const handleDeleteSelectedTrims = useCallback(() => {
+    deleteTrimsIdsBatch(selectedTrimsIds);
+  }, [deleteTrimsIdsBatch, selectedTrimsIds]);
 
-  const handleDeleteTrimsRow = (rowId: string) => {
-    setTrimsRows((prev) => prev.filter((r) => r.id !== rowId));
-    if (fbUser && hasWorkspaceDocRef.current) {
-      void deleteTrimsRowFromCloud(fbUser.uid, rowId, knownTrimsIdsRef.current);
-    }
-    showToast('Trim row deleted');
-  };
+  const handleDeleteAllVisibleTrims = useCallback(() => {
+    deleteTrimsIdsBatch(selectAllVisibleIds(filteredTrimsRows));
+  }, [deleteTrimsIdsBatch, filteredTrimsRows]);
 
-  const handleQuickAddRow = () => {
-    if (activePage === 'fabric') {
-      handleAddFabricRowForMill(filters.entity !== 'ALL' ? filters.entity : 'Akij');
-    } else {
-      handleAddTrimsRowForSupplier(filters.entity !== 'ALL' ? filters.entity : 'AD BD');
-    }
-  };
+  // Test Reports Handlers (Levi's, Orbico, Liverpool)
+  const handleUpdateTestReportCell = useCallback(
+    <K extends keyof TestReportRow>(rowId: string, field: K, value: TestReportRow[K]) => {
+      const today = getTodayIsoDate();
+      setTestReportRows((prev) =>
+        prev.map((r) => (r.id === rowId ? applyTestReportCellUpdate(r, field, value, today) : r))
+      );
+      queueTestReportCloudSync([rowId]);
+      if (field === 'garmentTestResult' && value) {
+        showToast(`Garment Test Result updated · Report Date auto-filled (${today})`, 'success');
+      }
+    },
+    [queueTestReportCloudSync, showToast]
+  );
 
-  const handleToggleGroup = (key: string) => {
+  const handleUpdateTestReportExtraCell = useCallback(
+    (rowId: string, colName: string, value: string) => {
+      setTestReportRows((prev) =>
+        prev.map((r) =>
+          r.id === rowId
+            ? { ...r, extraFields: { ...(r.extraFields || {}), [colName]: value } }
+            : r
+        )
+      );
+      queueTestReportCloudSync([rowId]);
+    },
+    [queueTestReportCloudSync]
+  );
+
+  const handleCycleTestReportFlag = useCallback(
+    (rowId: string) => {
+      const order: RowColor[] = ['default', 'green', 'red'];
+      setTestReportRows((prev) =>
+        prev.map((r) =>
+          r.id === rowId ? { ...r, rowColor: order[(order.indexOf(r.rowColor) + 1) % 3] } : r
+        )
+      );
+      queueTestReportCloudSync([rowId]);
+    },
+    [queueTestReportCloudSync]
+  );
+
+  const handleAddTestReportRow = useCallback(
+    (
+      account: TestReportAccount,
+      section?: { buyer?: string; season?: string; sampling?: string }
+    ) => {
+      const newRow: TestReportRow = {
+        id: genId('tr'),
+        account,
+        rowColor: 'default',
+        buyer: section?.buyer || (filters.buyer !== 'ALL' ? filters.buyer : account),
+        season: section?.season || (filters.season !== 'ALL' ? filters.season : 'H2 2027'),
+        sampling: section?.sampling || (filters.sampling !== 'ALL' ? filters.sampling : 'Lab Test'),
+        poNo: '',
+        styleName: '',
+        pc5: '',
+        colorwayCode: '',
+        materialCode: '',
+        mill: '',
+        washColor: '',
+        labName: '',
+        garmentPackage: '',
+        garmentReportNo: '',
+        garmentTestResult: '',
+        garmentReportDate: '',
+        garmentReportRemarks: '',
+        fabricPackage: '',
+        fabricTestNo: '',
+        fabricTestResult: '',
+        fabricReportRemarks: '',
+      };
+      setTestReportRows((prev) => [newRow, ...prev]);
+      queueTestReportCloudSync([newRow.id]);
+      showToast(`Added ${account} test report row`, 'success');
+    },
+    [filters.buyer, filters.season, filters.sampling, queueTestReportCloudSync, showToast]
+  );
+
+  const handleToggleTestReportRowSelect = useCallback((rowId: string, checked: boolean) => {
+    setSelectedTestReportIds((prev) => toggleIdSelection(prev, rowId, checked));
+  }, []);
+
+  const handleToggleTestReportGroupSelect = useCallback((rowIds: string[], checked: boolean) => {
+    setSelectedTestReportIds((prev) => toggleGroupSelection(prev, rowIds, checked));
+  }, []);
+
+  const handleSelectAllTestReportsVisible = useCallback((rowIds: string[]) => {
+    setSelectedTestReportIds(Array.from(new Set(rowIds)));
+  }, []);
+
+  const handleClearTestReportSelection = useCallback(() => {
+    setSelectedTestReportIds([]);
+  }, []);
+
+  const handleSelectTestAccount = useCallback((account: TestReportAccount) => {
+    setActiveTestAccount(account);
+    setSelectedTestReportIds([]);
+  }, []);
+
+  const handleDeleteTestReportRow = useCallback(
+    (rowId: string) => {
+      setTestReportRows((prev) => prev.filter((r) => r.id !== rowId));
+      setSelectedTestReportIds((prev) => prev.filter((id) => id !== rowId));
+      addDeletedTombstones('testReports', [rowId]);
+      pendingCloudQueueRef.current.testReportIds.delete(rowId);
+      if (fbUserRef.current && knownTestReportIdsRef.current.has(rowId)) {
+        pendingCloudQueueRef.current.deleteTestReportIds.add(rowId);
+        scheduleCloudFlush();
+      }
+      showToast('Test report row deleted');
+    },
+    [addDeletedTombstones, scheduleCloudFlush, showToast]
+  );
+
+  const deleteTestReportIdsBatch = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const targetSet = new Set(ids);
+      const deletedSnapshot = removeIdsFromRows(testReportRowsRef.current, targetSet).deleted;
+      setTestReportRows((prev) => removeIdsFromRows(prev, targetSet).remaining);
+      setSelectedTestReportIds((prev) => prev.filter((id) => !targetSet.has(id)));
+      addDeletedTombstones('testReports', ids);
+      for (const id of targetSet) {
+        pendingCloudQueueRef.current.testReportIds.delete(id);
+        if (fbUserRef.current && knownTestReportIdsRef.current.has(id)) {
+          pendingCloudQueueRef.current.deleteTestReportIds.add(id);
+        }
+      }
+      if (fbUserRef.current) scheduleCloudFlush();
+
+      if (deletedSnapshot.length > 0) {
+        showToast(
+          `Deleted ${deletedSnapshot.length} test report${deletedSnapshot.length === 1 ? '' : 's'}`,
+          'info',
+          {
+            label: 'Undo',
+            onAction: () => {
+              const restoredIds = deletedSnapshot.map((r) => r.id);
+              clearDeletedTombstones('testReports', restoredIds);
+              setTestReportRows((prev) => {
+                const existingIds = new Set(prev.map((r) => r.id));
+                const restored = deletedSnapshot.filter((r) => !existingIds.has(r.id));
+                return [...restored, ...prev];
+              });
+              queueTestReportCloudSync(restoredIds);
+              showToast(`Restored ${deletedSnapshot.length} test reports`, 'success');
+            },
+          }
+        );
+      }
+    },
+    [
+      addDeletedTombstones,
+      clearDeletedTombstones,
+      queueTestReportCloudSync,
+      scheduleCloudFlush,
+      showToast,
+    ]
+  );
+
+  const handleDeleteSelectedTestReports = useCallback(() => {
+    deleteTestReportIdsBatch(selectedTestReportIds);
+  }, [deleteTestReportIdsBatch, selectedTestReportIds]);
+
+  const handleDeleteAllVisibleTestReports = useCallback(
+    (rowIds: string[]) => {
+      deleteTestReportIdsBatch(rowIds);
+    },
+    [deleteTestReportIdsBatch]
+  );
+
+  const applyExtractedTestReports = useCallback(
+    (
+      sheets: ParsedExcelSheet[],
+      mergeMode: ImportMergeMode,
+      fallbackAccount: TestReportAccount,
+      importOptions: TestReportImportOptions = {}
+    ) => {
+      const extracted = extractTestReportsFromSheets(sheets, fallbackAccount, importOptions);
+      if (extracted.rows.length === 0) {
+        showToast('No test report rows found in Excel file', 'error');
+        return;
+      }
+
+      const importedAccounts = (["Levi's", 'Orbico', 'Liverpool'] as TestReportAccount[]).filter(
+        (acct) => extracted.accountCounts[acct] > 0
+      );
+      const replacedSet = new Set(importedAccounts);
+      const replacedIds =
+        mergeMode === 'replace'
+          ? testReportRowsRef.current
+              .filter((r) => replacedSet.has(r.account))
+              .map((r) => r.id)
+          : [];
+
+      if (replacedIds.length > 0) {
+        addDeletedTombstones('testReports', replacedIds);
+        for (const id of replacedIds) {
+          pendingCloudQueueRef.current.testReportIds.delete(id);
+          if (fbUserRef.current && knownTestReportIdsRef.current.has(id)) {
+            pendingCloudQueueRef.current.deleteTestReportIds.add(id);
+          }
+        }
+      }
+
+      setTestReportRows((prev) => {
+        if (mergeMode === 'replace') {
+          const kept = prev.filter((r) => !replacedSet.has(r.account));
+          return [...extracted.rows, ...kept];
+        }
+        return [...extracted.rows, ...prev];
+      });
+
+      setTestReportExtraCols((prev) => {
+        const next: Record<TestReportAccount, string[]> = { ...prev };
+        for (const acct of importedAccounts) {
+          const incomingCols = extracted.extraColumnsByAccount[acct] || [];
+          next[acct] =
+            mergeMode === 'replace'
+              ? incomingCols
+              : Array.from(new Set([...(prev[acct] || []), ...incomingCols]));
+        }
+        return next;
+      });
+
+      if (importedAccounts.length === 1) {
+        setActiveTestAccount(importedAccounts[0]);
+      }
+
+      queueTestReportCloudSync(extracted.rows.map((r) => r.id));
+
+      const summary = importedAccounts
+        .map((acct) => `${acct}: ${extracted.accountCounts[acct]}`)
+        .join(', ');
+      showToast(`Extracted ${extracted.rows.length} rows (${summary})`, 'success');
+    },
+    [addDeletedTombstones, queueTestReportCloudSync, showToast]
+  );
+
+  const handleToggleGroup = useCallback((key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
+  }, []);
 
-  const handleToggleAllGroups = (prefix: 'mill' | 'sup', collapse: boolean) => {
+  const handleToggleAllGroups = (prefix: 'mill' | 'sup' | 'tr', collapse: boolean) => {
     setCollapsedGroups((prev) => {
       const next = { ...prev };
       if (prefix === 'mill') {
         const mills = Array.from(new Set(fabricRows.map((r) => (r.mill || 'Unassigned Mill').trim())));
         for (const m of mills) next[`mill::${m}`] = collapse;
-      } else {
+        for (const g of groupRowsByBuyerSeasonSampling(fabricRows)) next[g.key] = collapse;
+      } else if (prefix === 'sup') {
         const sups = Array.from(
           new Set(trimsRows.map((r) => (r.supplier || 'Unassigned Supplier').trim()))
         );
         for (const s of sups) next[`sup::${s}`] = collapse;
+        for (const g of groupRowsByBuyerSeasonSampling(trimsRows)) next[g.key] = collapse;
+      } else {
+        for (const g of groupRowsByBuyerSeasonSampling(testReportRows)) next[g.key] = collapse;
       }
       return next;
     });
@@ -1076,6 +2374,7 @@ export default function App() {
   const handleUploadPiFile = async (file: File) => {
     if (/\.(xlsx|xls|csv)$/i.test(file.name)) {
       try {
+        const XLSX = await getXLSX();
         const buf = await file.arrayBuffer();
         const wb = XLSX.read(buf, { type: 'array' });
         const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(
@@ -1120,25 +2419,38 @@ export default function App() {
         [rightPanel.entityName]: { ...base, piValue: total, piStatus: 'Checked' },
       };
     });
+    queueProfileCloudSync(rightPanel.entityType, rightPanel.entityName);
 
     if (rightPanel.entityType === 'mill') {
+      const changedIds: string[] = [];
       setFabricRows((prev) =>
         prev.map((r) => {
           if (r.mill !== rightPanel.entityName) return r;
           const hit = parsedPiItems.find(
             (it) => it.itemCode === r.materialCode || it.itemCode === r.pc5
           );
-          return hit && hit.qty ? { ...r, bookingQty: hit.qty } : r;
+          if (hit && hit.qty) {
+            changedIds.push(r.id);
+            return { ...r, bookingQty: hit.qty };
+          }
+          return r;
         })
       );
+      if (changedIds.length > 0) queueFabricCloudSync(changedIds);
     } else {
+      const changedIds: string[] = [];
       setTrimsRows((prev) =>
         prev.map((r) => {
           if (r.supplier !== rightPanel.entityName) return r;
           const hit = parsedPiItems.find((it) => it.itemCode === r.itemCode);
-          return hit && hit.qty ? { ...r, actBookingQty: hit.qty } : r;
+          if (hit && hit.qty) {
+            changedIds.push(r.id);
+            return { ...r, actBookingQty: hit.qty };
+          }
+          return r;
         })
       );
+      if (changedIds.length > 0) queueTrimsCloudSync(changedIds);
     }
 
     showToast(`Synced PI ($${fmtNum(total)}) to ${rightPanel.entityName}`, 'success');
@@ -1146,109 +2458,236 @@ export default function App() {
 
   // Excel / CSV Import & Drag-and-Drop
   const parseIncomingExcelFile = useCallback(
-    async (file: File) => {
+    async (
+      file: File,
+      preferredTarget?: ImportTargetType,
+      preferredMergeMode?: ImportMergeMode
+    ) => {
       try {
         const buf = await file.arrayBuffer();
-        const wb = XLSX.read(buf, { type: 'array', cellDates: true });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
-        if (!matrix || matrix.length < 2) {
+        const sheets = await parseWorkbookToSheets(buf);
+        if (sheets.length === 0) {
           showToast('Empty spreadsheet', 'error');
           return;
         }
 
-        let hIdx = 0;
-        for (let i = 0; i < Math.min(10, matrix.length); i++) {
-          const line = matrix[i].join(' ').toLowerCase();
-          if (
-            line.includes('mill') ||
-            line.includes('supplier') ||
-            line.includes('material code') ||
-            line.includes('item code')
-          ) {
-            hIdx = i;
-            break;
-          }
-        }
-
-        const headers = matrix[hIdx].map((h, i) => String(h || `Col_${i + 1}`).trim());
-        const rows: Record<string, string>[] = [];
-        for (let r = hIdx + 1; r < matrix.length; r++) {
-          const arr = matrix[r];
-          if (!arr || arr.every((c) => c === '' || c === null || c === undefined)) continue;
-          const obj: Record<string, string> = {};
-          headers.forEach((h, c) => {
-            let v = arr[c];
-            if (v instanceof Date && !Number.isNaN(v.getTime())) {
-              v = v.toISOString().split('T')[0];
-            }
-            obj[h] = v !== undefined && v !== null ? String(v).trim() : '';
-          });
-          rows.push(obj);
-        }
+        const primary = sheets[0];
+        const autoType =
+          preferredTarget ||
+          (activePage === 'testReports' ? 'testReports' : detectImportFormat(primary.headers));
 
         setPendingImport({
           fileName: file.name,
-          headers,
-          rows,
-          detectedType: detectImportFormat(headers),
+          headers: primary.headers,
+          rows: primary.rows,
+          sheets,
+          detectedType: autoType,
+          initialMergeMode: preferredMergeMode,
         });
       } catch {
         showToast('Failed to parse Excel/CSV file', 'error');
       }
     },
-    [showToast]
+    [activePage, showToast]
   );
 
-  const handleConfirmExcelImport = (
-    target: ImportTargetType,
-    mergeMode: ImportMergeMode,
-    allowedSections: string[]
-  ) => {
+  const handleUploadTestReportViaModal = useCallback(
+    async (file: File, mergeMode: ImportMergeMode) => {
+      setImportOpen(true);
+      await parseIncomingExcelFile(file, 'testReports', mergeMode);
+    },
+    [parseIncomingExcelFile]
+  );
+
+  const handleQuickAddRow = useCallback(() => {
+    if (activePage === 'fabric') {
+      handleAddFabricRowForMill(filters.entity !== 'ALL' ? filters.entity : 'Akij');
+    } else if (activePage === 'testReports') {
+      handleAddTestReportRow(activeTestAccount);
+    } else {
+      handleAddTrimsRowForSupplier(filters.entity !== 'ALL' ? filters.entity : 'AD BD');
+    }
+  }, [
+    activePage,
+    activeTestAccount,
+    filters.entity,
+    handleAddFabricRowForMill,
+    handleAddTestReportRow,
+    handleAddTrimsRowForSupplier,
+  ]);
+
+  const handleConfirmExcelImport = (options: ImportConfirmOptions) => {
     if (!pendingImport) return;
-    if (target === 'fabric') {
-      const mapped = mapImportedFabricRows(pendingImport.headers, pendingImport.rows);
+    const {
+      target,
+      mergeMode,
+      allowedSections,
+      defaultBuyer,
+      defaultSeason,
+      defaultSampling,
+      rowAssignments,
+      testReportFallbackAccount,
+    } = options;
+
+    if (target === 'testReports') {
+      const sheets =
+        pendingImport.sheets && pendingImport.sheets.length > 0
+          ? pendingImport.sheets
+          : [{ name: pendingImport.fileName, headers: pendingImport.headers, rows: pendingImport.rows }];
+      applyExtractedTestReports(sheets, mergeMode, testReportFallbackAccount || activeTestAccount, {
+        defaultBuyer,
+        defaultSeason,
+        defaultSampling,
+        rowAssignments,
+      });
+      setActivePage('testReports');
+      queueHeaderCloudSync();
+    } else if (target === 'fabric') {
+      const mapped = mapImportedFabricRows(pendingImport.headers, pendingImport.rows, {
+        defaultBuyer,
+        defaultSeason,
+        defaultSampling,
+        rowAssignments,
+      });
+      if (mergeMode === 'replace') {
+        const oldIds = fabricRowsRef.current.map((r) => r.id);
+        addDeletedTombstones('fabric', oldIds);
+        for (const id of oldIds) {
+          pendingCloudQueueRef.current.fabricIds.delete(id);
+          if (fbUserRef.current && knownFabricIdsRef.current.has(id)) {
+            pendingCloudQueueRef.current.deleteFabricIds.add(id);
+          }
+        }
+      }
+      const createdMills: string[] = [];
       setMillProfiles((prev) => {
         const next = { ...prev };
         for (const row of mapped) {
-          if (!next[row.mill]) next[row.mill] = createDefaultProfile('mill');
+          if (row.mill && !next[row.mill]) {
+            next[row.mill] = createDefaultProfile('mill');
+            createdMills.push(row.mill);
+          }
         }
-        return next;
+        return createdMills.length > 0 ? next : prev;
       });
       setFabricRows((prev) => (mergeMode === 'replace' ? mapped : [...mapped, ...prev]));
       setActivePage('fabric');
+      queueFabricCloudSync(mapped.map((r) => r.id));
+      for (const m of createdMills) queueProfileCloudSync('mill', m);
+      queueHeaderCloudSync();
       showToast(`Imported ${mapped.length} fabric rows`, 'success');
     } else {
-      const mapped = mapImportedTrimsRows(
-        pendingImport.headers,
-        pendingImport.rows,
-        target === 'trimchart' ? allowedSections : undefined
-      );
+      const mapped = mapImportedTrimsRows(pendingImport.headers, pendingImport.rows, {
+        allowedSections: target === 'trimchart' ? allowedSections : undefined,
+        defaultBuyer,
+        defaultSeason,
+        defaultSampling,
+        rowAssignments,
+      });
+      if (mergeMode === 'replace') {
+        const oldIds = trimsRowsRef.current.map((r) => r.id);
+        addDeletedTombstones('trims', oldIds);
+        for (const id of oldIds) {
+          pendingCloudQueueRef.current.trimsIds.delete(id);
+          if (fbUserRef.current && knownTrimsIdsRef.current.has(id)) {
+            pendingCloudQueueRef.current.deleteTrimsIds.add(id);
+          }
+        }
+      }
+      const createdSuppliers: string[] = [];
       setSupplierProfiles((prev) => {
         const next = { ...prev };
         for (const row of mapped) {
-          if (!next[row.supplier]) next[row.supplier] = createDefaultProfile('supplier');
+          if (row.supplier && !next[row.supplier]) {
+            next[row.supplier] = createDefaultProfile('supplier');
+            createdSuppliers.push(row.supplier);
+          }
         }
-        return next;
+        return createdSuppliers.length > 0 ? next : prev;
       });
       setTrimsRows((prev) => (mergeMode === 'replace' ? mapped : [...mapped, ...prev]));
       setActivePage('trims');
+      queueTrimsCloudSync(mapped.map((r) => r.id));
+      for (const s of createdSuppliers) queueProfileCloudSync('supplier', s);
+      queueHeaderCloudSync();
       showToast(`Imported ${mapped.length} trims rows`, 'success');
     }
     setImportOpen(false);
     setPendingImport(null);
   };
 
+  const handleExportTestReportAccount = useCallback(
+    async (account: TestReportAccount) => {
+      const accountRows = testReportRowsRef.current.filter((r) => r.account === account);
+      if (accountRows.length === 0) {
+        showToast(`No ${account} rows to export`, 'error');
+        return;
+      }
+
+      const extraCols = Array.from(
+        new Set([
+          ...(testReportExtraCols[account] || []),
+          ...accountRows.flatMap((r) => (r.extraFields ? Object.keys(r.extraFields) : [])),
+        ])
+      );
+
+      const out = accountRows.map((r) => {
+        const record: Record<string, unknown> = {
+          Account: r.account,
+          Buyer: r.buyer || r.account,
+          Season: r.season,
+          Sampling: r.sampling,
+          'PO / Lot #': r.poNo,
+          'Style Name': r.styleName,
+          PC5: r.pc5,
+          Colorway: r.colorwayCode,
+          'Material Code': r.materialCode,
+          Mill: r.mill,
+          'Wash / Color': r.washColor,
+          Lab: r.labName,
+        };
+        for (const col of extraCols) {
+          record[col] = r.extraFields?.[col] ?? '';
+        }
+        record['Garment Package'] = r.garmentPackage;
+        record['Garment Report Number(s)'] = r.garmentReportNo;
+        record['Garment Test Result'] = r.garmentTestResult;
+        record['Garment Report Date'] = r.garmentReportDate;
+        record['Garment Report Remarks'] = r.garmentReportRemarks;
+        record['Fabric Package'] = r.fabricPackage;
+        record['Fabric Test #'] = r.fabricTestNo;
+        record['Fabric Test PASS/FAIL'] = r.fabricTestResult;
+        record['Fabric Report Remarks'] = r.fabricReportRemarks;
+        return record;
+      });
+
+      const XLSX = await getXLSX();
+      const cleanAcct = account.replace(/[^a-zA-Z0-9]/g, '');
+      const ws = XLSX.utils.json_to_sheet(out);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, `${cleanAcct}_Test_Reports`);
+      XLSX.writeFile(wb, `MERCHGRID_${cleanAcct}_TestReports_${getTodayIsoDate()}.xlsx`);
+      showToast(`Exported ${out.length} ${account} test report rows (.xlsx)`, 'success');
+    },
+    [testReportExtraCols, showToast]
+  );
+
   // Export Active Page to .xlsx
-  const handleExportActivePage = () => {
+  const handleExportActivePage = useCallback(async () => {
+    if (activePage === 'testReports') {
+      await handleExportTestReportAccount(activeTestAccount);
+      return;
+    }
+
     let out: Record<string, unknown>[] = [];
     let sheetName = 'MERCHGRID';
 
     if (activePage === 'fabric') {
       sheetName = 'Fabric_Booking_Grid';
       out = filteredFabricRows.map((r) => ({
-        Season: r.season,
         Buyer: r.buyer,
+        Season: r.season,
+        Sampling: r.sampling,
         PC5: r.pc5,
         'Colorway Code': r.colorwayCode,
         Gender: r.gender,
@@ -1268,8 +2707,9 @@ export default function App() {
     } else if (activePage === 'trims') {
       sheetName = 'Trims_Booking_Grid';
       out = filteredTrimsRows.map((r) => ({
-        Season: r.season,
         Buyer: r.buyer,
+        Season: r.season,
+        Sampling: r.sampling,
         Supplier: r.supplier,
         'Item Name': r.itemName,
         'Item Code': r.itemCode,
@@ -1287,15 +2727,51 @@ export default function App() {
       }));
     } else {
       sheetName = 'Summary_Dashboard';
-      out = summaryEntities.map((e) => ({
+      let entities =
+        summaryEntities.length > 0
+          ? summaryEntities
+          : buildSummaryEntities(
+              trimsRowsRef.current,
+              fabricRowsRef.current,
+              supplierProfilesRef.current,
+              millProfilesRef.current,
+              REF_DATE,
+              { splitBySeasonBuyer: summaryViewMode !== 'combined' }
+            );
+      if (summaryFilterType !== 'ALL') {
+        entities = entities.filter((e) => e.type === summaryFilterType);
+      }
+      if (filters.season !== 'ALL') {
+        entities = entities.filter((e) => e.seasons.includes(filters.season));
+      }
+      if (filters.buyer !== 'ALL') {
+        entities = entities.filter((e) => e.buyers.includes(filters.buyer));
+      }
+      if (filters.global) {
+        const q = filters.global.toLowerCase();
+        entities = entities.filter((e) =>
+          [e.name, e.season, e.buyer, e.item, e.piNo, e.piStatus, e.paymentStatus]
+            .join(' ')
+            .toLowerCase()
+            .includes(q)
+        );
+      }
+      out = entities.map((e) => ({
         Type: e.type === 'fabric' ? 'Fabric' : 'Trims',
+        Season: e.season,
+        Buyer: e.buyer,
         'Supplier / Mill': e.name,
+        Rows: e.rowCount,
         Item: e.item,
         'PI No.': e.piNo,
+        'PI Status': e.piStatus,
         'Ready Date': e.readyDate,
+        ETA: e.eta || '',
+        'Inhouse Date': e.inhouseDate || '',
         'Inhouse Status': e.inhouseStatusText,
-        'Fabric Progress': e.inhouseSubText,
+        'Row / Qty Summary': e.inhouseSubText,
         'Payment Status': e.paymentStatus,
+        'Docs Shared': e.docsShared,
       }));
     }
 
@@ -1304,12 +2780,26 @@ export default function App() {
       return;
     }
 
+    const XLSX = await getXLSX();
     const ws = XLSX.utils.json_to_sheet(out);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
     XLSX.writeFile(wb, `MERCHGRID_${sheetName}_${REF_DATE}.xlsx`);
     showToast(`Exported ${out.length} rows (.xlsx)`, 'success');
-  };
+  }, [
+    activePage,
+    activeTestAccount,
+    filteredFabricRows,
+    filteredTrimsRows,
+    summaryEntities,
+    summaryViewMode,
+    summaryFilterType,
+    filters.season,
+    filters.buyer,
+    filters.global,
+    handleExportTestReportAccount,
+    showToast,
+  ]);
 
   // Global Drag & Drop listener for Excel/CSV
   useEffect(() => {
@@ -1356,7 +2846,9 @@ export default function App() {
     ? getProfileOrDefault(
         rightPanel.entityType === 'mill' ? millProfiles : supplierProfiles,
         rightPanel.entityType,
-        rightPanel.entityName
+        rightPanel.entityName,
+        rightPanel.season,
+        rightPanel.buyer
       )
     : null;
 
@@ -1367,9 +2859,72 @@ export default function App() {
         supplierProfiles,
         millProfiles,
         fabricRows,
-        REF_DATE
+        REF_DATE,
+        rightPanel.season,
+        rightPanel.buyer
       )
     : null;
+
+  const handleToggleLeftSidebar = useCallback(
+    () => (leftExpanded ? handleCollapseLeft(true) : handleExpandLeft()),
+    [leftExpanded, handleCollapseLeft, handleExpandLeft]
+  );
+  const handleSeasonFilterChange = useCallback(
+    (val: string) => handleSetFilter('season', val),
+    [handleSetFilter]
+  );
+  const handleBuyerFilterChange = useCallback(
+    (val: string) => handleSetFilter('buyer', val),
+    [handleSetFilter]
+  );
+  const handleSamplingFilterChange = useCallback(
+    (val: string) => handleSetFilter('sampling', val),
+    [handleSetFilter]
+  );
+  const handleClearSectionFilters = useCallback(() => {
+    setFilters((prev) => ({ ...prev, buyer: 'ALL', season: 'ALL', sampling: 'ALL' }));
+  }, []);
+  const handleGlobalSearchChange = useCallback(
+    (val: string) => handleSetFilter('global', val),
+    [handleSetFilter]
+  );
+  const handleToggleNotif = useCallback(() => setNotifOpen((prev) => !prev), []);
+  const handleCloseNotif = useCallback(() => setNotifOpen(false), []);
+  const handleOpenPanelFromAlert = useCallback(
+    (t: EntityType, name: string, tab: RightPanelTab) => {
+      setNotifOpen(false);
+      openRightPanel(t, name, tab);
+    },
+    [openRightPanel]
+  );
+  const handleOpenImportModal = useCallback(() => {
+    setPendingImport(null);
+    setImportOpen(true);
+  }, []);
+  const handleColFilterChange = useCallback((k: string, v: string) => {
+    setColFilters((prev) => {
+      const next = { ...prev };
+      if (v) next[k] = v;
+      else delete next[k];
+      return next;
+    });
+  }, []);
+  const handleUpdateFabricBulk = useCallback(
+    <K extends keyof FabricBulkSettings>(k: K, v: FabricBulkSettings[K]) => {
+      setFabricBulk((prev) => ({ ...prev, [k]: v }));
+      queueHeaderCloudSync();
+    },
+    [queueHeaderCloudSync]
+  );
+  const handleClearFabricSelection = useCallback(() => setSelectedFabricIds([]), []);
+  const handleOpenMillPanel = useCallback(
+    (millName: string, tab: RightPanelTab) => openRightPanel('mill', millName, tab),
+    [openRightPanel]
+  );
+  const handleOpenSupplierPanel = useCallback(
+    (supName: string, tab: RightPanelTab) => openRightPanel('supplier', supName, tab),
+    [openRightPanel]
+  );
 
   return (
     <div className="flex flex-col h-screen select-none p-2.5 gap-2.5">
@@ -1378,31 +2933,28 @@ export default function App() {
         activePage={activePage}
         onSwitchPage={handleSwitchPage}
         leftExpanded={leftExpanded}
-        onToggleLeftSidebar={() => (leftExpanded ? handleCollapseLeft(true) : handleExpandLeft())}
+        onToggleLeftSidebar={handleToggleLeftSidebar}
         activeFilterCount={activeChips.length}
         seasons={seasons}
         buyers={buyers}
+        samplings={samplings}
         selectedSeason={filters.season}
         selectedBuyer={filters.buyer}
-        onSeasonChange={(val) => handleSetFilter('season', val)}
-        onBuyerChange={(val) => handleSetFilter('buyer', val)}
+        selectedSampling={filters.sampling}
+        onSeasonChange={handleSeasonFilterChange}
+        onBuyerChange={handleBuyerFilterChange}
+        onSamplingChange={handleSamplingFilterChange}
         globalSearch={filters.global}
-        onGlobalSearchChange={(val) => handleSetFilter('global', val)}
+        onGlobalSearchChange={handleGlobalSearchChange}
         alerts={alerts}
         notifOpen={notifOpen}
-        onToggleNotif={() => setNotifOpen((prev) => !prev)}
-        onCloseNotif={() => setNotifOpen(false)}
-        onOpenPanelFromAlert={(t, name, tab) => {
-          setNotifOpen(false);
-          openRightPanel(t, name, tab);
-        }}
+        onToggleNotif={handleToggleNotif}
+        onCloseNotif={handleCloseNotif}
+        onOpenPanelFromAlert={handleOpenPanelFromAlert}
         onQuickMakeReq={handleQuickMakeReq}
         onQuickMarkInhouse={handleQuickMarkEntityInhouse}
         onQuickAddRow={handleQuickAddRow}
-        onOpenImportModal={() => {
-          setPendingImport(null);
-          setImportOpen(true);
-        }}
+        onOpenImportModal={handleOpenImportModal}
         onExportActivePage={handleExportActivePage}
         userEmail={fbUser?.email || fbUser?.displayName || null}
         cloudBusy={cloudBusy}
@@ -1423,6 +2975,7 @@ export default function App() {
           showColFilters={showColFilters}
           seasons={seasons}
           buyers={buyers}
+          samplings={samplings}
           entities={sidebarEntities}
           categories={sidebarCategories}
           onExpand={handleExpandLeft}
@@ -1433,10 +2986,7 @@ export default function App() {
           onToggleColFilters={setShowColFilters}
           onClearAllFilters={handleClearAllFilters}
           onResetDemoData={handleResetDemoData}
-          onOpenImportModal={() => {
-            setPendingImport(null);
-            setImportOpen(true);
-          }}
+          onOpenImportModal={handleOpenImportModal}
           onExportActivePage={handleExportActivePage}
         />
 
@@ -1471,209 +3021,300 @@ export default function App() {
             </div>
           )}
 
-          <motion.div
-            key={activePage}
-            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{
-              duration: prefersReducedMotion ? 0 : 0.22,
-              ease: [0.16, 1, 0.3, 1],
-            }}
-            className="flex-1 min-h-0 flex flex-col overflow-hidden"
-          >
-            {activePage === 'fabric' && (
-            <FabricGridView
-              allRows={fabricRows}
-              filteredRows={filteredFabricRows}
-              millProfiles={millProfiles}
-              supplierProfiles={supplierProfiles}
-              viewMode={fabricViewMode}
-              onChangeViewMode={setFabricViewMode}
-              collapsedGroups={collapsedGroups}
-              onToggleGroup={handleToggleGroup}
-              onToggleAllGroups={(collapse) => handleToggleAllGroups('mill', collapse)}
-              showColFilters={showColFilters}
-              colFilters={colFilters}
-              onColFilterChange={(k, v) =>
-                setColFilters((prev) => {
-                  const next = { ...prev };
-                  if (v) next[k] = v;
-                  else delete next[k];
-                  return next;
-                })
-              }
-              bulk={fabricBulk}
-              onUpdateBulk={(k, v) => setFabricBulk((prev) => ({ ...prev, [k]: v }))}
-              selectedIds={selectedFabricIds}
-              onToggleRowSelect={handleToggleFabricRowSelect}
-              onToggleMillSelect={handleToggleFabricMillSelect}
-              onToggleSelectAll={handleToggleSelectAllFabric}
-              onClearSelection={() => setSelectedFabricIds([])}
-              onApplyBulkSelected={handleApplyBulkSelected}
-              onClearInhouseSelected={handleClearInhouseSelected}
-              onToggleQuickInhouse={handleToggleFabricQuickInhouse}
-              onUpdateCell={handleUpdateFabricCell}
-              onCycleFlag={handleCycleFabricFlag}
-              onAddRowForMill={handleAddFabricRowForMill}
-              onDeleteRow={handleDeleteFabricRow}
-              onOpenRightPanel={(millName, tab) => openRightPanel('mill', millName, tab)}
-            />
-          )}
+          <div key={activePage} className="animate-fade-up flex-1 min-h-0 flex flex-col overflow-hidden">
+            <ErrorBoundary
+              inline
+              key={`eb-${activePage}`}
+              title="Workspace View Notice"
+              onReset={handleClearAllFilters}
+            >
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center text-xs font-medium text-slate-500">
+                    Loading workspace view…
+                  </div>
+                }
+              >
+                {activePage === 'fabric' && (
+                  <FabricGridView
+                    allRows={fabricRows}
+                    filteredRows={filteredFabricRows}
+                    millProfiles={millProfiles}
+                    supplierProfiles={supplierProfiles}
+                    viewMode={fabricViewMode}
+                    onChangeViewMode={setFabricViewMode}
+                    collapsedGroups={collapsedGroups}
+                    onToggleGroup={handleToggleGroup}
+                    onToggleAllGroups={(collapse) => handleToggleAllGroups('mill', collapse)}
+                    showColFilters={showColFilters}
+                    colFilters={colFilters}
+                    onColFilterChange={handleColFilterChange}
+                    bulk={fabricBulk}
+                    onUpdateBulk={handleUpdateFabricBulk}
+                    selectedIds={pruneSelectedIds(selectedFabricIds, fabricRows)}
+                    onToggleRowSelect={handleToggleFabricRowSelect}
+                    onToggleMillSelect={handleToggleFabricMillSelect}
+                    onToggleGroupSelect={handleToggleFabricGroupSelect}
+                    onToggleSelectAll={handleToggleSelectAllFabric}
+                    onSelectAllVisibleOnly={handleSelectAllFabricVisibleOnly}
+                    onClearSelection={handleClearFabricSelection}
+                    onApplyBulkSelected={handleApplyBulkSelected}
+                    onClearInhouseSelected={handleClearInhouseSelected}
+                    onDeleteSelected={handleDeleteSelectedFabric}
+                    onDeleteAllVisible={handleDeleteAllVisibleFabric}
+                    onToggleQuickInhouse={handleToggleFabricQuickInhouse}
+                    onUpdateCell={handleUpdateFabricCell}
+                    onCycleFlag={handleCycleFabricFlag}
+                    onAddRowForMill={handleAddFabricRowForMill}
+                    onAddRowForSection={handleAddFabricRowForSection}
+                    onDeleteRow={handleDeleteFabricRow}
+                    onOpenRightPanel={handleOpenMillPanel}
+                    selectedBuyer={filters.buyer}
+                    selectedSeason={filters.season}
+                    selectedSampling={filters.sampling}
+                    onSelectBuyer={handleBuyerFilterChange}
+                    onSelectSeason={handleSeasonFilterChange}
+                    onSelectSampling={handleSamplingFilterChange}
+                    onClearSectionFilters={handleClearSectionFilters}
+                  />
+                )}
 
-          {activePage === 'trims' && (
-            <TrimsGridView
-              allRows={trimsRows}
-              filteredRows={filteredTrimsRows}
-              fabricRows={fabricRows}
-              supplierProfiles={supplierProfiles}
-              millProfiles={millProfiles}
-              viewMode={trimsViewMode}
-              onChangeViewMode={setTrimsViewMode}
-              collapsedGroups={collapsedGroups}
-              onToggleGroup={handleToggleGroup}
-              onToggleAllGroups={(collapse) => handleToggleAllGroups('sup', collapse)}
-              showColFilters={showColFilters}
-              colFilters={colFilters}
-              onColFilterChange={(k, v) =>
-                setColFilters((prev) => {
-                  const next = { ...prev };
-                  if (v) next[k] = v;
-                  else delete next[k];
-                  return next;
-                })
-              }
-              onUpdateCell={handleUpdateTrimsCell}
-              onCycleFlag={handleCycleTrimsFlag}
-              onAddRowForSupplier={handleAddTrimsRowForSupplier}
-              onDeleteRow={handleDeleteTrimsRow}
-              onOpenRightPanel={(supName, tab) => openRightPanel('supplier', supName, tab)}
-            />
-          )}
+                {activePage === 'trims' && (
+                  <TrimsGridView
+                    allRows={trimsRows}
+                    filteredRows={filteredTrimsRows}
+                    fabricRows={fabricRows}
+                    supplierProfiles={supplierProfiles}
+                    millProfiles={millProfiles}
+                    viewMode={trimsViewMode}
+                    onChangeViewMode={setTrimsViewMode}
+                    collapsedGroups={collapsedGroups}
+                    onToggleGroup={handleToggleGroup}
+                    onToggleAllGroups={(collapse) => handleToggleAllGroups('sup', collapse)}
+                    showColFilters={showColFilters}
+                    colFilters={colFilters}
+                    onColFilterChange={handleColFilterChange}
+                    onUpdateCell={handleUpdateTrimsCell}
+                    onCycleFlag={handleCycleTrimsFlag}
+                    onAddRowForSupplier={handleAddTrimsRowForSupplier}
+                    onAddRowForSection={handleAddTrimsRowForSection}
+                    onDeleteRow={handleDeleteTrimsRow}
+                    selectedIds={pruneSelectedIds(selectedTrimsIds, trimsRows)}
+                    onToggleRowSelect={handleToggleTrimsRowSelect}
+                    onToggleGroupSelect={handleToggleTrimsGroupSelect}
+                    onSelectAllVisible={handleSelectAllTrimsVisible}
+                    onClearSelection={handleClearTrimsSelection}
+                    onDeleteSelected={handleDeleteSelectedTrims}
+                    onDeleteAllVisible={handleDeleteAllVisibleTrims}
+                    onOpenRightPanel={handleOpenSupplierPanel}
+                    selectedBuyer={filters.buyer}
+                    selectedSeason={filters.season}
+                    selectedSampling={filters.sampling}
+                    onSelectBuyer={handleBuyerFilterChange}
+                    onSelectSeason={handleSeasonFilterChange}
+                    onSelectSampling={handleSamplingFilterChange}
+                    onClearSectionFilters={handleClearSectionFilters}
+                  />
+                )}
 
-              {activePage === 'summary' && (
-                <SummaryDashboardView
-                  allEntities={summaryEntities}
-                  globalSearch={filters.global}
-                  filterType={summaryFilterType}
-                  kpiFilter={summaryKpiFilter}
-                  onChangeFilterType={setSummaryFilterType}
-                  onChangeKpiFilter={setSummaryKpiFilter}
-                  onOpenRightPanel={openRightPanel}
-                  onUpdateProfileField={(t, name, field, val) =>
-                    updateEntityProfileField(t, name, field, val as never)
-                  }
-                  onQuickMakeReq={handleQuickMakeReq}
-                  onQuickMarkInhouse={handleQuickMarkEntityInhouse}
-                  onExportSummary={handleExportActivePage}
-                />
-              )}
-          </motion.div>
+                {activePage === 'summary' && (
+                  <SummaryDashboardView
+                    allEntities={summaryEntities}
+                    globalSearch={filters.global}
+                    filterType={summaryFilterType}
+                    kpiFilter={summaryKpiFilter}
+                    viewMode={summaryViewMode}
+                    selectedBuyer={filters.buyer}
+                    selectedSeason={filters.season}
+                    selectedKeys={selectedSummaryKeys.filter((k) =>
+                      summaryEntities.some((e) => e.key === k)
+                    )}
+                    onChangeFilterType={setSummaryFilterType}
+                    onChangeKpiFilter={setSummaryKpiFilter}
+                    onChangeViewMode={setSummaryViewMode}
+                    onSelectBuyer={handleBuyerFilterChange}
+                    onSelectSeason={handleSeasonFilterChange}
+                    onClearCategoryFilters={handleClearSectionFilters}
+                    onToggleSelectKey={handleToggleSummarySelectKey}
+                    onToggleSelectAllVisible={handleToggleSummarySelectAllVisible}
+                    onClearSelection={handleClearSummarySelection}
+                    onOpenRightPanel={openRightPanel}
+                    onUpdateProfileFieldsForTargets={handleUpdateProfileFieldsForTargets}
+                    onQuickMakeReqForTargets={handleQuickMakeReqForTargets}
+                    onQuickMarkInhouseForTargets={handleQuickMarkInhouseForTargets}
+                    onQuickClearInhouseForTargets={handleQuickClearInhouseForTargets}
+                    onExportSummary={handleExportActivePage}
+                  />
+                )}
+
+                {activePage === 'testReports' && (
+                  <TestReportsView
+                    allRows={testReportRows}
+                    activeAccount={activeTestAccount}
+                    onSelectAccount={handleSelectTestAccount}
+                    extraColumnsByAccount={testReportExtraCols}
+                    viewMode={testReportViewMode}
+                    onChangeViewMode={setTestReportViewMode}
+                    collapsedGroups={collapsedGroups}
+                    onToggleGroup={handleToggleGroup}
+                    onToggleAllGroups={(collapse) => handleToggleAllGroups('tr', collapse)}
+                    globalSearch={filters.global}
+                    buyerFilter={filters.buyer}
+                    seasonFilter={filters.season}
+                    samplingFilter={filters.sampling}
+                    onSelectBuyerFilter={handleBuyerFilterChange}
+                    onSelectSeasonFilter={handleSeasonFilterChange}
+                    onSelectSamplingFilter={handleSamplingFilterChange}
+                    onClearSectionFilters={handleClearSectionFilters}
+                    showColFilters={showColFilters}
+                    colFilters={colFilters}
+                    onColFilterChange={handleColFilterChange}
+                    onUpdateCell={handleUpdateTestReportCell}
+                    onUpdateExtraCell={handleUpdateTestReportExtraCell}
+                    onCycleFlag={handleCycleTestReportFlag}
+                    onAddRow={handleAddTestReportRow}
+                    onDeleteRow={handleDeleteTestReportRow}
+                    selectedIds={pruneSelectedIds(selectedTestReportIds, testReportRows)}
+                    onToggleRowSelect={handleToggleTestReportRowSelect}
+                    onToggleGroupSelect={handleToggleTestReportGroupSelect}
+                    onSelectAllVisible={handleSelectAllTestReportsVisible}
+                    onClearSelection={handleClearTestReportSelection}
+                    onDeleteSelected={handleDeleteSelectedTestReports}
+                    onDeleteAllVisible={handleDeleteAllVisibleTestReports}
+                    onUploadExcel={handleUploadTestReportViaModal}
+                    onExportAccount={handleExportTestReportAccount}
+                  />
+                )}
+              </Suspense>
+            </ErrorBoundary>
+          </div>
         </main>
 
-        {/* 2C. Right Detail Panel */}
-        <RightDetailPanel
-          panel={rightPanel}
-          profile={rightPanelProfile}
-          alerts={rightPanelAlerts}
-          parsedPiItems={parsedPiItems}
-          onClose={() => setRightPanel((prev) => ({ ...prev, open: false }))}
-          onSwitchTab={(tab) => setRightPanel((prev) => ({ ...prev, activeTab: tab }))}
-          onUpdateField={updateEntityProfileField}
-          onQuickMakeReq={handleQuickMakeReq}
-          onQuickMarkInhouse={handleQuickMarkEntityInhouse}
-          onUploadAttachment={handleUploadAttachment}
-          onRemoveAttachment={handleRemoveAttachment}
-          onPreviewAttachment={handlePreviewAttachment}
-          onUploadPiFile={handleUploadPiFile}
-          onLoadSamplePi={handleLoadSamplePi}
-          onSyncParsedPi={handleSyncParsedPi}
-        />
+        {/* 2C. Lazy Right Detail Panel (stays mounted after first open for smooth exit transitions) */}
+        {(rightPanel.open || rightPanelMounted) && (
+          <ErrorBoundary
+            inline
+            title="Detail Panel Notice"
+            onReset={() => setRightPanel((prev) => ({ ...prev, open: false }))}
+          >
+            <Suspense fallback={null}>
+              <RightDetailPanel
+                panel={rightPanel}
+                profile={rightPanelProfile}
+                alerts={rightPanelAlerts}
+                parsedPiItems={parsedPiItems}
+                onClose={() => setRightPanel((prev) => ({ ...prev, open: false }))}
+                onSwitchTab={(tab) => setRightPanel((prev) => ({ ...prev, activeTab: tab }))}
+                onUpdateField={updateEntityProfileField}
+                onRenameEntity={handleRenameEntity}
+                onQuickMakeReq={handleQuickMakeReq}
+                onQuickMarkInhouse={handleQuickMarkEntityInhouse}
+                onUploadAttachment={handleUploadAttachment}
+                onRemoveAttachment={handleRemoveAttachment}
+                onPreviewAttachment={handlePreviewAttachment}
+                onUploadPiFile={handleUploadPiFile}
+                onLoadSamplePi={handleLoadSamplePi}
+                onSyncParsedPi={handleSyncParsedPi}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        )}
       </div>
 
       {/* Full-Window Drag & Drop Overlay */}
-      <AnimatePresence>
-        {dragActive && (
-          <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
-            transition={{ duration: prefersReducedMotion ? 0 : 0.16 }}
-            className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-md flex items-center justify-center p-6 pointer-events-none"
-          >
-            <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.94, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.96 }}
-              transition={
-                prefersReducedMotion
-                  ? { duration: 0 }
-                  : { type: 'spring', stiffness: 420, damping: 32 }
-              }
-              className="liquid-glass-strong border-2 border-dashed border-[#0071e3]/70 rounded-[26px] p-8 max-w-md w-full text-center"
-            >
-              <FileSpreadsheet className="w-11 h-11 text-[#0071e3] mx-auto mb-3" />
-              <h2 className="text-base font-bold text-slate-900">Drop Excel / CSV File to Import</h2>
-              <p className="text-xs text-slate-600 mt-1">
-                Auto-detects <strong>Fabric Booking Grid</strong> (Mill / Material Code),{' '}
-                <strong>AAA Trims Grid</strong>, or <strong>Trim Chart AA</strong>.
-              </p>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {dragActive && (
+        <div className="fixed inset-0 z-50 modal-backdrop-glass modal-backdrop-enter flex items-center justify-center p-6 pointer-events-none">
+          <div className="modal-spring-enter liquid-glass-modal border-2 border-dashed border-[#0071e3]/70 rounded-[26px] p-8 max-w-md w-full text-center">
+            <FileSpreadsheet className="w-11 h-11 text-[#0071e3] mx-auto mb-3" />
+            <h2 className="text-base font-bold text-slate-900">Drop Excel / CSV File to Import</h2>
+            <p className="text-xs text-slate-600 mt-1">
+              Auto-detects <strong>Fabric Booking Grid</strong> (Mill / Material Code),{' '}
+              <strong>AAA Trims Grid</strong>, or <strong>Trim Chart AA</strong>.
+            </p>
+          </div>
+        </div>
+      )}
 
-      {/* Smart Excel Import Modal */}
-      <ImportModal
-        open={importOpen}
-        pendingData={pendingImport}
-        onClose={() => setImportOpen(false)}
-        onSelectFile={parseIncomingExcelFile}
-        onConfirmImport={handleConfirmExcelImport}
-      />
+      {/* Lazy Smart Excel Import Modal */}
+      {(importOpen || importMounted) && (
+        <ErrorBoundary
+          inline
+          title="Import Dialog Notice"
+          onReset={() => {
+            setImportOpen(false);
+            setPendingImport(null);
+          }}
+        >
+          <Suspense fallback={null}>
+            <ImportModal
+              open={importOpen}
+              pendingData={pendingImport}
+              activeTestAccount={activeTestAccount}
+              activeBuyerFilter={filters.buyer}
+              activeSeasonFilter={filters.season}
+              activeSamplingFilter={filters.sampling}
+              onClose={() => setImportOpen(false)}
+              onSelectFile={parseIncomingExcelFile}
+              onConfirmImport={handleConfirmExcelImport}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
-      {/* Attachment Preview Modal */}
-      <AttachmentPreviewModal
-        open={previewState.open}
-        title={previewState.title}
-        fileName={previewState.fileName}
-        blob={previewState.blob}
-        onClose={() => setPreviewState((prev) => ({ ...prev, open: false }))}
-      />
+      {/* Lazy Attachment Preview Modal */}
+      {(previewState.open || previewMounted) && (
+        <ErrorBoundary
+          inline
+          title="Preview Notice"
+          onReset={() => setPreviewState((prev) => ({ ...prev, open: false }))}
+        >
+          <Suspense fallback={null}>
+            <AttachmentPreviewModal
+              open={previewState.open}
+              title={previewState.title}
+              fileName={previewState.fileName}
+              blob={previewState.blob}
+              onClose={() => setPreviewState((prev) => ({ ...prev, open: false }))}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       {/* Toast Stack */}
       <div
         aria-live="polite"
         className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 pointer-events-none"
       >
-        <AnimatePresence>
-          {toasts.map((t) => {
-            const cls =
-              t.type === 'success'
-                ? 'bg-emerald-600/92 border-emerald-400/40 text-white'
-                : t.type === 'error'
-                  ? 'bg-rose-600/92 border-rose-400/40 text-white'
-                  : t.type === 'warn'
-                    ? 'bg-orange-600/92 border-orange-400/40 text-white'
-                    : 'bg-slate-900/88 border-white/20 text-white';
-            return (
-              <motion.div
-                key={t.id}
-                layout={!prefersReducedMotion}
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 12, scale: 0.94 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={prefersReducedMotion ? undefined : { opacity: 0, y: 6, scale: 0.95 }}
-                transition={
-                  prefersReducedMotion
-                    ? { duration: 0 }
-                    : { type: 'spring', stiffness: 440, damping: 32 }
-                }
-                className={`pointer-events-auto px-4 py-2 rounded-full border backdrop-blur-xl shadow-lg text-xs font-semibold flex items-center gap-2 ${cls}`}
-              >
-                {t.message}
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
+        {toasts.map((t) => {
+          const cls =
+            t.type === 'success'
+              ? 'bg-emerald-600/95 border-emerald-400/40 text-white'
+              : t.type === 'error'
+                ? 'bg-rose-600/95 border-rose-400/40 text-white'
+                : t.type === 'warn'
+                  ? 'bg-orange-600/95 border-orange-400/40 text-white'
+                  : 'bg-slate-900/92 border-white/20 text-white';
+          return (
+            <div
+              key={t.id}
+              className={`animate-pop-in pointer-events-auto px-4 py-2 rounded-full border shadow-lg text-xs font-semibold flex items-center gap-2.5 ${cls}`}
+            >
+              <span>{t.message}</span>
+              {t.actionLabel && t.onAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.onAction?.();
+                    setToasts((prev) => prev.filter((item) => item.id !== t.id));
+                  }}
+                  className="px-2.5 py-0.5 rounded-full bg-white text-slate-900 hover:bg-sky-100 text-[11px] font-bold cursor-pointer transition-colors"
+                >
+                  {t.actionLabel}
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

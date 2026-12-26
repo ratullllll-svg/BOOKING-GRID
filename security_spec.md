@@ -3,9 +3,9 @@
 ## 1. Data Invariants
 
 1. **Workspace Ownership Invariant**: A `/workspaces/{workspaceId}` document can only be created, read, or updated by an authenticated user with a verified email (`request.auth.token.email_verified == true`) whose `request.auth.uid == workspaceId` and whose payload `ownerId == request.auth.uid`.
-2. **Master Gate Subcollection Invariant**: Every subcollection record (`fabricRows/{rowId}`, `trimsRows/{rowId}`, `entityProfiles/{profileId}`) under `/workspaces/{workspaceId}` can only be read, created, updated, or deleted if the parent `/workspaces/{workspaceId}` document exists and its `ownerId == request.auth.uid`.
+2. **Master Gate Subcollection Invariant**: Every subcollection record (`fabricRows/{rowId}`, `trimsRows/{rowId}`, `entityProfiles/{profileId}`, `testReports/{reportId}`) under `/workspaces/{workspaceId}` can only be read, created, updated, or deleted if the parent `/workspaces/{workspaceId}` document exists and its `ownerId == request.auth.uid`.
 3. **Immutable Ownership & Temporal Invariant**: Across all documents, `ownerId`, `workspaceId` (for subcollections), and `createdAt` are strictly immutable after creation. On creation, `createdAt == request.time && updatedAt == request.time`; on update, `updatedAt == request.time`.
-4. **Strict Key & Size Bound Invariant**: Every `create` and `update` must pass its standalone `isValid[Entity]` helper enforcing `keys().hasAll(...)`, `keys().hasOnly(...)`, type safety, and exact `maxLength` bounds declared in `firebase-blueprint.json`.
+4. **Strict Key & Size Bound Invariant**: Every `create` and `update` must pass its standalone `isValid[Entity]` helper enforcing `keys().hasAll(...)`, `keys().hasOnly(...)`, type safety, and exact `maxLength` bounds declared in `firebase-blueprint.json` (including `buyer` `<= 80`, `season` `<= 40`, and `sampling` `<= 40` across `FabricRow`, `TrimsRow`, and `TestReportRow`).
 5. **Query Enforcer Invariant**: Every `allow list` rule on subcollections explicitly validates `resource.data.ownerId == request.auth.uid && resource.data.workspaceId == workspaceId` in addition to the parent Master Gate check.
 
 ## 2. The "Dirty Dozen" Payloads

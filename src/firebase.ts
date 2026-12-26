@@ -18,9 +18,12 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
@@ -29,6 +32,7 @@ import type {
   FabricBulkSettings,
   FabricRow,
   PageId,
+  TestReportRow,
   TrimsRow,
 } from './types';
 
@@ -135,6 +139,7 @@ export const BLUEPRINT_CONSTRAINTS = {
     rowColorMax: 16,
     seasonMax: 40,
     buyerMax: 80,
+    samplingMax: 40,
   },
   TRIMS: {
     supplierMax: 120,
@@ -149,6 +154,7 @@ export const BLUEPRINT_CONSTRAINTS = {
     rowColorMax: 16,
     seasonMax: 40,
     buyerMax: 80,
+    samplingMax: 40,
   },
   PROFILE: {
     entityTypeMax: 16,
@@ -163,10 +169,70 @@ export const BLUEPRINT_CONSTRAINTS = {
     docNameMax: 160,
     docsSharedMax: 24,
   },
+  TEST_REPORT: {
+    accountMax: 32,
+    rowColorMax: 16,
+    buyerMax: 80,
+    seasonMax: 40,
+    samplingMax: 40,
+    poNoMax: 80,
+    styleNameMax: 160,
+    pc5Max: 64,
+    colorwayCodeMax: 64,
+    materialCodeMax: 80,
+    millMax: 120,
+    washColorMax: 120,
+    labNameMax: 120,
+    packageMax: 24,
+    reportNoMax: 160,
+    resultMax: 40,
+    dateMax: 24,
+    remarksMax: 300,
+  },
 } as const;
 
 function clampStr(val: unknown, maxLen: number): string {
   return String(val ?? '').slice(0, maxLen);
+}
+
+function finiteNum(val: unknown): number {
+  const n = typeof val === 'number' ? val : parseFloat(String(val ?? ''));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function isNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  const msg = (error as { message?: unknown }).message;
+  return (
+    code === 'not-found' ||
+    (typeof msg === 'string' && /no document to update|not-found/i.test(msg))
+  );
+}
+
+async function fetchAllMatchingDocs(
+  uid: string,
+  subcollection: 'fabricRows' | 'trimsRows' | 'entityProfiles' | 'testReports'
+): Promise<QueryDocumentSnapshot[]> {
+  const colRef = collection(db, 'workspaces', uid, subcollection);
+  const PAGE_SIZE = 250;
+  const allDocs: QueryDocumentSnapshot[] = [];
+  let cursor: QueryDocumentSnapshot | null = null;
+
+  while (true) {
+    const constraints: QueryConstraint[] = [
+      where('ownerId', '==', uid),
+      where('workspaceId', '==', uid),
+      ...(cursor ? [startAfter(cursor)] : []),
+      limit(PAGE_SIZE),
+    ];
+    const snap = await getDocs(query(colRef, ...constraints));
+    allDocs.push(...snap.docs);
+    if (snap.docs.length < PAGE_SIZE) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+
+  return allDocs;
 }
 
 export function sanitizeDocId(rawId: string): string {
@@ -199,11 +265,13 @@ export interface CloudWorkspaceSnapshot {
   fabricBulk?: FabricBulkSettings;
   fabricRows: FabricRow[];
   trimsRows: TrimsRow[];
+  testReportRows: TestReportRow[];
   supplierProfiles: Record<string, EntityProfile>;
   millProfiles: Record<string, EntityProfile>;
   knownFabricIds: string[];
   knownTrimsIds: string[];
   knownProfileIds: string[];
+  knownTestReportIds: string[];
 }
 
 export async function fetchUserCloudWorkspace(uid: string): Promise<CloudWorkspaceSnapshot> {
@@ -236,32 +304,30 @@ export async function fetchUserCloudWorkspace(uid: string): Promise<CloudWorkspa
       hasWorkspaceDoc: false,
       fabricRows: [],
       trimsRows: [],
+      testReportRows: [],
       supplierProfiles: {},
       millProfiles: {},
       knownFabricIds: [],
       knownTrimsIds: [],
       knownProfileIds: [],
+      knownTestReportIds: [],
     };
   }
 
   const fabricRows: FabricRow[] = [];
   const trimsRows: TrimsRow[] = [];
+  const testReportRows: TestReportRow[] = [];
   const supplierProfiles: Record<string, EntityProfile> = {};
   const millProfiles: Record<string, EntityProfile> = {};
   const knownFabricIds: string[] = [];
   const knownTrimsIds: string[] = [];
   const knownProfileIds: string[] = [];
+  const knownTestReportIds: string[] = [];
 
   const fabricPath = `workspaces/${uid}/fabricRows`;
   try {
-    const fq = query(
-      collection(db, 'workspaces', uid, 'fabricRows'),
-      where('ownerId', '==', uid),
-      where('workspaceId', '==', uid),
-      limit(100)
-    );
-    const fSnap = await getDocs(fq);
-    fSnap.forEach((docSnap) => {
+    const fDocs = await fetchAllMatchingDocs(uid, 'fabricRows');
+    fDocs.forEach((docSnap) => {
       knownFabricIds.push(docSnap.id);
       const d = docSnap.data();
       fabricRows.push({
@@ -274,16 +340,17 @@ export async function fetchUserCloudWorkspace(uid: string): Promise<CloudWorkspa
         lookColor: String(d.lookColor ?? ''),
         mill: String(d.mill ?? ''),
         unitsToBook: String(d.unitsToBook ?? 'YDS'),
-        bookingQty: Number(d.bookingQty) || 0,
+        bookingQty: finiteNum(d.bookingQty),
         update: String(d.update ?? ''),
         readyDate: String(d.readyDate ?? ''),
         inhouseDate: String(d.inhouseDate ?? ''),
         receivedBy: String(d.receivedBy ?? ''),
-        receivingQty: d.hasReceivingQty ? Number(d.receivingQty) || 0 : '',
+        receivingQty: d.hasReceivingQty ? finiteNum(d.receivingQty) : '',
         receivingQuality: (d.receivingQuality as FabricRow['receivingQuality']) || 'Pending QC',
         rowColor: (d.rowColor as FabricRow['rowColor']) || 'default',
         season: String(d.season ?? 'H2 2027'),
         buyer: String(d.buyer ?? "Levi's"),
+        sampling: String(d.sampling ?? 'Proto'),
       });
     });
   } catch (error) {
@@ -292,14 +359,8 @@ export async function fetchUserCloudWorkspace(uid: string): Promise<CloudWorkspa
 
   const trimsPath = `workspaces/${uid}/trimsRows`;
   try {
-    const tq = query(
-      collection(db, 'workspaces', uid, 'trimsRows'),
-      where('ownerId', '==', uid),
-      where('workspaceId', '==', uid),
-      limit(100)
-    );
-    const tSnap = await getDocs(tq);
-    tSnap.forEach((docSnap) => {
+    const tDocs = await fetchAllMatchingDocs(uid, 'trimsRows');
+    tDocs.forEach((docSnap) => {
       knownTrimsIds.push(docSnap.id);
       const d = docSnap.data();
       trimsRows.push({
@@ -311,16 +372,17 @@ export async function fetchUserCloudWorkspace(uid: string): Promise<CloudWorkspa
         color: String(d.color ?? ''),
         gender: String(d.gender ?? ''),
         measurement: String(d.measurement ?? ''),
-        gmtsQty: Number(d.gmtsQty) || 0,
-        qtyPerGmts: Number(d.qtyPerGmts) || 0,
-        qty: Number(d.qty) || 0,
-        estBookingQty: Number(d.estBookingQty) || 0,
-        actBookingQty: Number(d.actBookingQty) || 0,
+        gmtsQty: finiteNum(d.gmtsQty),
+        qtyPerGmts: finiteNum(d.qtyPerGmts),
+        qty: finiteNum(d.qty),
+        estBookingQty: finiteNum(d.estBookingQty),
+        actBookingQty: finiteNum(d.actBookingQty),
         storeComments: String(d.storeComments ?? ''),
         bookingDate: String(d.bookingDate ?? ''),
         rowColor: (d.rowColor as TrimsRow['rowColor']) || 'default',
         season: String(d.season ?? 'H2 2027'),
         buyer: String(d.buyer ?? "Levi's"),
+        sampling: String(d.sampling ?? 'Proto'),
       });
     });
   } catch (error) {
@@ -329,14 +391,8 @@ export async function fetchUserCloudWorkspace(uid: string): Promise<CloudWorkspa
 
   const profilesPath = `workspaces/${uid}/entityProfiles`;
   try {
-    const pq = query(
-      collection(db, 'workspaces', uid, 'entityProfiles'),
-      where('ownerId', '==', uid),
-      where('workspaceId', '==', uid),
-      limit(100)
-    );
-    const pSnap = await getDocs(pq);
-    pSnap.forEach((docSnap) => {
+    const pDocs = await fetchAllMatchingDocs(uid, 'entityProfiles');
+    pDocs.forEach((docSnap) => {
       knownProfileIds.push(docSnap.id);
       const d = docSnap.data();
       const prof: EntityProfile = {
@@ -348,7 +404,7 @@ export async function fetchUserCloudWorkspace(uid: string): Promise<CloudWorkspa
         eta: String(d.eta ?? ''),
         inhouseDate: String(d.inhouseDate ?? ''),
         piNo: String(d.piNo ?? ''),
-        piValue: Number(d.piValue) || 0,
+        piValue: finiteNum(d.piValue),
         piStatus: (d.piStatus as EntityProfile['piStatus']) || 'Pending',
         piEbsStatus: (d.piEbsStatus as EntityProfile['piEbsStatus']) || 'Pending',
         piEbsRef: String(d.piEbsRef ?? ''),
@@ -369,17 +425,55 @@ export async function fetchUserCloudWorkspace(uid: string): Promise<CloudWorkspa
     handleFirestoreError(error, OperationType.LIST, profilesPath);
   }
 
+  const testReportsPath = `workspaces/${uid}/testReports`;
+  try {
+    const rDocs = await fetchAllMatchingDocs(uid, 'testReports');
+    rDocs.forEach((docSnap) => {
+      knownTestReportIds.push(docSnap.id);
+      const d = docSnap.data();
+      testReportRows.push({
+        id: docSnap.id,
+        account: (d.account as TestReportRow['account']) || "Levi's",
+        rowColor: (d.rowColor as TestReportRow['rowColor']) || 'default',
+        buyer: String(d.buyer ?? d.account ?? "Levi's"),
+        season: String(d.season ?? 'H2 2027'),
+        sampling: String(d.sampling ?? 'Lab Test'),
+        poNo: String(d.poNo ?? ''),
+        styleName: String(d.styleName ?? ''),
+        pc5: String(d.pc5 ?? ''),
+        colorwayCode: String(d.colorwayCode ?? ''),
+        materialCode: String(d.materialCode ?? ''),
+        mill: String(d.mill ?? ''),
+        washColor: String(d.washColor ?? ''),
+        labName: String(d.labName ?? ''),
+        garmentPackage: (d.garmentPackage as TestReportRow['garmentPackage']) || '',
+        garmentReportNo: String(d.garmentReportNo ?? ''),
+        garmentTestResult: (d.garmentTestResult as TestReportRow['garmentTestResult']) || '',
+        garmentReportDate: String(d.garmentReportDate ?? ''),
+        garmentReportRemarks: String(d.garmentReportRemarks ?? ''),
+        fabricPackage: (d.fabricPackage as TestReportRow['fabricPackage']) || '',
+        fabricTestNo: String(d.fabricTestNo ?? ''),
+        fabricTestResult: (d.fabricTestResult as TestReportRow['fabricTestResult']) || '',
+        fabricReportRemarks: String(d.fabricReportRemarks ?? ''),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, testReportsPath);
+  }
+
   return {
     hasWorkspaceDoc: true,
     activePage,
     fabricBulk,
     fabricRows,
     trimsRows,
+    testReportRows,
     supplierProfiles,
     millProfiles,
     knownFabricIds,
     knownTrimsIds,
     knownProfileIds,
+    knownTestReportIds,
   };
 }
 
@@ -391,7 +485,7 @@ export async function ensureAndSyncWorkspaceHeader(
 ): Promise<void> {
   const wsPath = `workspaces/${uid}`;
   const wsRef = doc(db, 'workspaces', uid);
-  const safePage: PageId = ['fabric', 'trims', 'summary'].includes(activePage)
+  const safePage: PageId = ['fabric', 'trims', 'summary', 'testReports'].includes(activePage)
     ? activePage
     : 'fabric';
   const safeQuality = ['Pass / OK', 'Pending QC', 'Minor Issue', 'Hold', 'Reject'].includes(
@@ -400,37 +494,49 @@ export async function ensureAndSyncWorkspaceHeader(
     ? bulk.quality
     : 'Pass / OK';
 
+  const createPayload = {
+    ownerId: uid,
+    activePage: safePage,
+    bulkDate: clampStr(bulk.date, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkDateMax),
+    bulkPersonName: clampStr(
+      bulk.personName,
+      BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkPersonNameMax
+    ),
+    bulkAutoQty: Boolean(bulk.autoQty),
+    bulkCustomQty: clampStr(bulk.customQty, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkCustomQtyMax),
+    bulkQuality: safeQuality,
+    bulkAutoFillOnCheck: Boolean(bulk.autoFillOnCheck),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const updatePayload = {
+    activePage: safePage,
+    bulkDate: clampStr(bulk.date, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkDateMax),
+    bulkPersonName: clampStr(
+      bulk.personName,
+      BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkPersonNameMax
+    ),
+    bulkAutoQty: Boolean(bulk.autoQty),
+    bulkCustomQty: clampStr(bulk.customQty, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkCustomQtyMax),
+    bulkQuality: safeQuality,
+    bulkAutoFillOnCheck: Boolean(bulk.autoFillOnCheck),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
     if (!alreadyExists) {
-      await setDoc(wsRef, {
-        ownerId: uid,
-        activePage: safePage,
-        bulkDate: clampStr(bulk.date, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkDateMax),
-        bulkPersonName: clampStr(
-          bulk.personName,
-          BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkPersonNameMax
-        ),
-        bulkAutoQty: Boolean(bulk.autoQty),
-        bulkCustomQty: clampStr(bulk.customQty, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkCustomQtyMax),
-        bulkQuality: safeQuality,
-        bulkAutoFillOnCheck: Boolean(bulk.autoFillOnCheck),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(wsRef, createPayload);
     } else {
-      await updateDoc(wsRef, {
-        activePage: safePage,
-        bulkDate: clampStr(bulk.date, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkDateMax),
-        bulkPersonName: clampStr(
-          bulk.personName,
-          BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkPersonNameMax
-        ),
-        bulkAutoQty: Boolean(bulk.autoQty),
-        bulkCustomQty: clampStr(bulk.customQty, BLUEPRINT_CONSTRAINTS.WORKSPACE.bulkCustomQtyMax),
-        bulkQuality: safeQuality,
-        bulkAutoFillOnCheck: Boolean(bulk.autoFillOnCheck),
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(wsRef, updatePayload);
+      } catch (err) {
+        if (isNotFoundError(err)) {
+          await setDoc(wsRef, createPayload);
+        } else {
+          throw err;
+        }
+      }
     }
   } catch (error) {
     handleFirestoreError(
@@ -459,17 +565,18 @@ export function buildFabricRowPayload(uid: string, r: FabricRow, isCreate: boole
     lookColor: clampStr(r.lookColor, BLUEPRINT_CONSTRAINTS.FABRIC.lookColorMax),
     mill: clampStr(r.mill, BLUEPRINT_CONSTRAINTS.FABRIC.millMax),
     unitsToBook: clampStr(r.unitsToBook || 'YDS', BLUEPRINT_CONSTRAINTS.FABRIC.unitsToBookMax),
-    bookingQty: Number(r.bookingQty) || 0,
+    bookingQty: finiteNum(r.bookingQty),
     update: clampStr(r.update, BLUEPRINT_CONSTRAINTS.FABRIC.updateMax),
     readyDate: clampStr(r.readyDate, BLUEPRINT_CONSTRAINTS.FABRIC.readyDateMax),
     inhouseDate: clampStr(r.inhouseDate, BLUEPRINT_CONSTRAINTS.FABRIC.inhouseDateMax),
     receivedBy: clampStr(r.receivedBy, BLUEPRINT_CONSTRAINTS.FABRIC.receivedByMax),
-    receivingQty: hasRec ? Number(r.receivingQty) || 0 : 0,
+    receivingQty: hasRec ? finiteNum(r.receivingQty) : 0,
     hasReceivingQty: Boolean(hasRec),
     receivingQuality: safeQuality,
     rowColor: safeColor,
     season: clampStr(r.season || 'H2 2027', BLUEPRINT_CONSTRAINTS.FABRIC.seasonMax),
     buyer: clampStr(r.buyer || "Levi's", BLUEPRINT_CONSTRAINTS.FABRIC.buyerMax),
+    sampling: clampStr(r.sampling || 'Proto', BLUEPRINT_CONSTRAINTS.FABRIC.samplingMax),
     updatedAt: serverTimestamp(),
   };
 
@@ -494,16 +601,17 @@ export function buildTrimsRowPayload(uid: string, r: TrimsRow, isCreate: boolean
     color: clampStr(r.color, BLUEPRINT_CONSTRAINTS.TRIMS.colorMax),
     gender: clampStr(r.gender, BLUEPRINT_CONSTRAINTS.TRIMS.genderMax),
     measurement: clampStr(r.measurement, BLUEPRINT_CONSTRAINTS.TRIMS.measurementMax),
-    gmtsQty: Number(r.gmtsQty) || 0,
-    qtyPerGmts: Number(r.qtyPerGmts) || 0,
-    qty: Number(r.qty) || 0,
-    estBookingQty: Number(r.estBookingQty) || 0,
-    actBookingQty: Number(r.actBookingQty) || 0,
+    gmtsQty: finiteNum(r.gmtsQty),
+    qtyPerGmts: finiteNum(r.qtyPerGmts),
+    qty: finiteNum(r.qty),
+    estBookingQty: finiteNum(r.estBookingQty),
+    actBookingQty: finiteNum(r.actBookingQty),
     storeComments: clampStr(r.storeComments, BLUEPRINT_CONSTRAINTS.TRIMS.storeCommentsMax),
     bookingDate: clampStr(r.bookingDate, BLUEPRINT_CONSTRAINTS.TRIMS.bookingDateMax),
     rowColor: safeColor,
     season: clampStr(r.season || 'H2 2027', BLUEPRINT_CONSTRAINTS.TRIMS.seasonMax),
     buyer: clampStr(r.buyer || "Levi's", BLUEPRINT_CONSTRAINTS.TRIMS.buyerMax),
+    sampling: clampStr(r.sampling || 'Proto', BLUEPRINT_CONSTRAINTS.TRIMS.samplingMax),
     updatedAt: serverTimestamp(),
   };
 
@@ -547,7 +655,7 @@ export function buildEntityProfilePayload(
     eta: clampStr(p.eta, BLUEPRINT_CONSTRAINTS.PROFILE.dateMax),
     inhouseDate: clampStr(p.inhouseDate, BLUEPRINT_CONSTRAINTS.PROFILE.dateMax),
     piNo: clampStr(p.piNo, BLUEPRINT_CONSTRAINTS.PROFILE.piNoMax),
-    piValue: Number(p.piValue) || 0,
+    piValue: finiteNum(p.piValue),
     piStatus: safePiStatus,
     piEbsStatus: safeEbs,
     piEbsRef: clampStr(p.piEbsRef, BLUEPRINT_CONSTRAINTS.PROFILE.piEbsRefMax),
@@ -583,7 +691,16 @@ export async function syncFabricRowToCloud(
   const existsInCloud = knownCloudIds.has(safeId);
   try {
     if (existsInCloud) {
-      await updateDoc(ref, buildFabricRowPayload(uid, row, false));
+      try {
+        await updateDoc(ref, buildFabricRowPayload(uid, row, false));
+      } catch (err) {
+        if (isNotFoundError(err)) {
+          await setDoc(ref, buildFabricRowPayload(uid, row, true));
+          knownCloudIds.add(safeId);
+        } else {
+          throw err;
+        }
+      }
     } else {
       await setDoc(ref, buildFabricRowPayload(uid, row, true));
       knownCloudIds.add(safeId);
@@ -624,7 +741,16 @@ export async function syncTrimsRowToCloud(
   const existsInCloud = knownCloudIds.has(safeId);
   try {
     if (existsInCloud) {
-      await updateDoc(ref, buildTrimsRowPayload(uid, row, false));
+      try {
+        await updateDoc(ref, buildTrimsRowPayload(uid, row, false));
+      } catch (err) {
+        if (isNotFoundError(err)) {
+          await setDoc(ref, buildTrimsRowPayload(uid, row, true));
+          knownCloudIds.add(safeId);
+        } else {
+          throw err;
+        }
+      }
     } else {
       await setDoc(ref, buildTrimsRowPayload(uid, row, true));
       knownCloudIds.add(safeId);
@@ -667,7 +793,16 @@ export async function syncEntityProfileToCloud(
   const existsInCloud = knownCloudIds.has(safeId);
   try {
     if (existsInCloud) {
-      await updateDoc(ref, buildEntityProfilePayload(uid, entityType, entityName, profile, false));
+      try {
+        await updateDoc(ref, buildEntityProfilePayload(uid, entityType, entityName, profile, false));
+      } catch (err) {
+        if (isNotFoundError(err)) {
+          await setDoc(ref, buildEntityProfilePayload(uid, entityType, entityName, profile, true));
+          knownCloudIds.add(safeId);
+        } else {
+          throw err;
+        }
+      }
     } else {
       await setDoc(ref, buildEntityProfilePayload(uid, entityType, entityName, profile, true));
       knownCloudIds.add(safeId);
@@ -681,72 +816,333 @@ export async function syncEntityProfileToCloud(
   }
 }
 
-/**
- * Explicit user-triggered Cloud Snapshot Sync (bounded <= 10 docs per batch in compliance with Quota Efficiency).
- */
-export async function syncStarterBatchToCloud(
+export function buildTestReportPayload(uid: string, r: TestReportRow, isCreate: boolean) {
+  const safeAccount = ["Levi's", 'Orbico', 'Liverpool'].includes(r.account) ? r.account : "Levi's";
+  const safeColor = ['default', 'green', 'red'].includes(r.rowColor) ? r.rowColor : 'default';
+  const safeGmtPkg = ['', 'FULL TEST', 'PARTIAL TEST'].includes(r.garmentPackage)
+    ? r.garmentPackage
+    : '';
+  const safeFabPkg = ['', 'FULL TEST', 'PARTIAL TEST'].includes(r.fabricPackage)
+    ? r.fabricPackage
+    : '';
+  const validResults = ['', 'ACCEPTED', 'REJECTED', 'PENDING', 'FAIL BUT REPORT NOT PUBLISHED'];
+  const safeGmtRes = validResults.includes(r.garmentTestResult) ? r.garmentTestResult : '';
+  const safeFabRes = validResults.includes(r.fabricTestResult) ? r.fabricTestResult : '';
+
+  const base = {
+    account: safeAccount,
+    rowColor: safeColor,
+    buyer: clampStr(r.buyer || safeAccount, BLUEPRINT_CONSTRAINTS.TEST_REPORT.buyerMax),
+    season: clampStr(r.season, BLUEPRINT_CONSTRAINTS.TEST_REPORT.seasonMax),
+    sampling: clampStr(r.sampling || 'Lab Test', BLUEPRINT_CONSTRAINTS.TEST_REPORT.samplingMax),
+    poNo: clampStr(r.poNo, BLUEPRINT_CONSTRAINTS.TEST_REPORT.poNoMax),
+    styleName: clampStr(r.styleName, BLUEPRINT_CONSTRAINTS.TEST_REPORT.styleNameMax),
+    pc5: clampStr(r.pc5, BLUEPRINT_CONSTRAINTS.TEST_REPORT.pc5Max),
+    colorwayCode: clampStr(r.colorwayCode, BLUEPRINT_CONSTRAINTS.TEST_REPORT.colorwayCodeMax),
+    materialCode: clampStr(r.materialCode, BLUEPRINT_CONSTRAINTS.TEST_REPORT.materialCodeMax),
+    mill: clampStr(r.mill, BLUEPRINT_CONSTRAINTS.TEST_REPORT.millMax),
+    washColor: clampStr(r.washColor, BLUEPRINT_CONSTRAINTS.TEST_REPORT.washColorMax),
+    labName: clampStr(r.labName, BLUEPRINT_CONSTRAINTS.TEST_REPORT.labNameMax),
+    garmentPackage: safeGmtPkg,
+    garmentReportNo: clampStr(r.garmentReportNo, BLUEPRINT_CONSTRAINTS.TEST_REPORT.reportNoMax),
+    garmentTestResult: safeGmtRes,
+    garmentReportDate: clampStr(r.garmentReportDate, BLUEPRINT_CONSTRAINTS.TEST_REPORT.dateMax),
+    garmentReportRemarks: clampStr(
+      r.garmentReportRemarks,
+      BLUEPRINT_CONSTRAINTS.TEST_REPORT.remarksMax
+    ),
+    fabricPackage: safeFabPkg,
+    fabricTestNo: clampStr(r.fabricTestNo, BLUEPRINT_CONSTRAINTS.TEST_REPORT.reportNoMax),
+    fabricTestResult: safeFabRes,
+    fabricReportRemarks: clampStr(
+      r.fabricReportRemarks,
+      BLUEPRINT_CONSTRAINTS.TEST_REPORT.remarksMax
+    ),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (isCreate) {
+    return {
+      ownerId: uid,
+      workspaceId: uid,
+      ...base,
+      createdAt: serverTimestamp(),
+    };
+  }
+  return base;
+}
+
+export async function syncTestReportToCloud(
   uid: string,
-  activePage: PageId,
-  bulk: FabricBulkSettings,
-  hasWorkspaceDoc: boolean,
-  fabricRows: FabricRow[],
-  trimsRows: TrimsRow[],
-  millProfiles: Record<string, EntityProfile>,
-  knownFabricIds: Set<string>,
-  knownTrimsIds: Set<string>,
-  knownProfileIds: Set<string>
-): Promise<number> {
+  row: TestReportRow,
+  knownCloudIds: Set<string>
+): Promise<void> {
+  const safeId = sanitizeDocId(row.id);
+  const path = `workspaces/${uid}/testReports/${safeId}`;
+  const ref = doc(db, 'workspaces', uid, 'testReports', safeId);
+  const existsInCloud = knownCloudIds.has(safeId);
+  try {
+    if (existsInCloud) {
+      try {
+        await updateDoc(ref, buildTestReportPayload(uid, row, false));
+      } catch (err) {
+        if (isNotFoundError(err)) {
+          await setDoc(ref, buildTestReportPayload(uid, row, true));
+          knownCloudIds.add(safeId);
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      await setDoc(ref, buildTestReportPayload(uid, row, true));
+      knownCloudIds.add(safeId);
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      existsInCloud ? OperationType.UPDATE : OperationType.CREATE,
+      path
+    );
+  }
+}
+
+export async function deleteTestReportFromCloud(
+  uid: string,
+  rowId: string,
+  knownCloudIds: Set<string>
+): Promise<void> {
+  const safeId = sanitizeDocId(rowId);
+  if (!knownCloudIds.has(safeId)) return;
+  const path = `workspaces/${uid}/testReports/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', uid, 'testReports', safeId));
+    knownCloudIds.delete(safeId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+async function deleteManyDocsFromSubcollection(
+  uid: string,
+  subcollection: 'fabricRows' | 'trimsRows' | 'testReports',
+  rowIds: string[],
+  knownCloudIds: Set<string>
+): Promise<void> {
+  const targets = Array.from(new Set(rowIds.map(sanitizeDocId))).filter((id) =>
+    knownCloudIds.has(id)
+  );
+  if (targets.length === 0) return;
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+    const chunk = targets.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const safeId of chunk) {
+      batch.delete(doc(db, 'workspaces', uid, subcollection, safeId));
+    }
+    try {
+      await batch.commit();
+      for (const safeId of chunk) knownCloudIds.delete(safeId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `workspaces/${uid}/${subcollection}`);
+    }
+  }
+}
+
+export async function deleteManyFabricRowsFromCloud(
+  uid: string,
+  rowIds: string[],
+  knownCloudIds: Set<string>
+): Promise<void> {
+  return deleteManyDocsFromSubcollection(uid, 'fabricRows', rowIds, knownCloudIds);
+}
+
+export async function deleteManyTrimsRowsFromCloud(
+  uid: string,
+  rowIds: string[],
+  knownCloudIds: Set<string>
+): Promise<void> {
+  return deleteManyDocsFromSubcollection(uid, 'trimsRows', rowIds, knownCloudIds);
+}
+
+export async function deleteManyTestReportsFromCloud(
+  uid: string,
+  rowIds: string[],
+  knownCloudIds: Set<string>
+): Promise<void> {
+  return deleteManyDocsFromSubcollection(uid, 'testReports', rowIds, knownCloudIds);
+}
+
+export interface FullCloudSyncParams {
+  uid: string;
+  activePage: PageId;
+  bulk: FabricBulkSettings;
+  hasWorkspaceDoc: boolean;
+  syncHeader?: boolean;
+  fabricRows: FabricRow[];
+  trimsRows: TrimsRow[];
+  testReportRows: TestReportRow[];
+  supplierProfiles: Record<string, EntityProfile>;
+  millProfiles: Record<string, EntityProfile>;
+  knownFabricIds: Set<string>;
+  knownTrimsIds: Set<string>;
+  knownProfileIds: Set<string>;
+  knownTestReportIds: Set<string>;
+  fabricIdsToDelete?: string[];
+  trimsIdsToDelete?: string[];
+  testReportIdsToDelete?: string[];
+}
+
+/**
+ * Full, non-truncating Cloud Sync: writes all provided rows/profiles in <=400-doc batches
+ * and removes explicitly deleted tombstones, preserving 100% of user data.
+ */
+export async function syncFullWorkspaceToCloud({
+  uid,
+  activePage,
+  bulk,
+  hasWorkspaceDoc,
+  syncHeader = true,
+  fabricRows,
+  trimsRows,
+  testReportRows,
+  supplierProfiles,
+  millProfiles,
+  knownFabricIds,
+  knownTrimsIds,
+  knownProfileIds,
+  knownTestReportIds,
+  fabricIdsToDelete = [],
+  trimsIdsToDelete = [],
+  testReportIdsToDelete = [],
+}: FullCloudSyncParams): Promise<number> {
+  let totalSynced = 0;
+
   // 1. Ensure parent workspace doc exists first so Master Gate passes on subcollection writes
-  await ensureAndSyncWorkspaceHeader(uid, activePage, bulk, hasWorkspaceDoc);
+  if (!hasWorkspaceDoc || syncHeader) {
+    await ensureAndSyncWorkspaceHeader(uid, activePage, bulk, hasWorkspaceDoc);
+    totalSynced += 1;
+  }
 
-  // 2. Write a bounded batch of up to 9 core records (total <= 10 docs with workspace header)
-  const batch = writeBatch(db);
-  let count = 1;
+  // 2. Delete manually deleted records from cloud if they still exist in Firestore
+  if (fabricIdsToDelete.length > 0) {
+    await deleteManyFabricRowsFromCloud(uid, fabricIdsToDelete, knownFabricIds);
+  }
+  if (trimsIdsToDelete.length > 0) {
+    await deleteManyTrimsRowsFromCloud(uid, trimsIdsToDelete, knownTrimsIds);
+  }
+  if (testReportIdsToDelete.length > 0) {
+    await deleteManyTestReportsFromCloud(uid, testReportIdsToDelete, knownTestReportIds);
+  }
 
-  for (const r of fabricRows.slice(0, 4)) {
+  // 3. Collect all upsert operations across every subcollection
+  type WriteOp = {
+    applyToBatch: (batch: ReturnType<typeof writeBatch>) => void;
+    markKnown: () => void;
+    fallbackSingle: () => Promise<void>;
+  };
+
+  const ops: WriteOp[] = [];
+
+  for (const r of fabricRows) {
     const safeId = sanitizeDocId(r.id);
     const ref = doc(db, 'workspaces', uid, 'fabricRows', safeId);
     const isCreate = !knownFabricIds.has(safeId);
-    if (isCreate) {
-      batch.set(ref, buildFabricRowPayload(uid, r, true));
-    } else {
-      batch.update(ref, buildFabricRowPayload(uid, r, false));
-    }
-    knownFabricIds.add(safeId);
-    count++;
+    ops.push({
+      applyToBatch: (b) => {
+        if (isCreate) b.set(ref, buildFabricRowPayload(uid, r, true));
+        else b.update(ref, buildFabricRowPayload(uid, r, false));
+      },
+      markKnown: () => knownFabricIds.add(safeId),
+      fallbackSingle: () => syncFabricRowToCloud(uid, r, knownFabricIds),
+    });
   }
 
-  for (const r of trimsRows.slice(0, 3)) {
+  for (const r of trimsRows) {
     const safeId = sanitizeDocId(r.id);
     const ref = doc(db, 'workspaces', uid, 'trimsRows', safeId);
     const isCreate = !knownTrimsIds.has(safeId);
-    if (isCreate) {
-      batch.set(ref, buildTrimsRowPayload(uid, r, true));
-    } else {
-      batch.update(ref, buildTrimsRowPayload(uid, r, false));
-    }
-    knownTrimsIds.add(safeId);
-    count++;
+    ops.push({
+      applyToBatch: (b) => {
+        if (isCreate) b.set(ref, buildTrimsRowPayload(uid, r, true));
+        else b.update(ref, buildTrimsRowPayload(uid, r, false));
+      },
+      markKnown: () => knownTrimsIds.add(safeId),
+      fallbackSingle: () => syncTrimsRowToCloud(uid, r, knownTrimsIds),
+    });
   }
 
-  for (const [millName, prof] of Object.entries(millProfiles).slice(0, 2)) {
-    const safeId = makeProfileDocId('mill', millName);
+  for (const r of testReportRows) {
+    const safeId = sanitizeDocId(r.id);
+    const ref = doc(db, 'workspaces', uid, 'testReports', safeId);
+    const isCreate = !knownTestReportIds.has(safeId);
+    ops.push({
+      applyToBatch: (b) => {
+        if (isCreate) b.set(ref, buildTestReportPayload(uid, r, true));
+        else b.update(ref, buildTestReportPayload(uid, r, false));
+      },
+      markKnown: () => knownTestReportIds.add(safeId),
+      fallbackSingle: () => syncTestReportToCloud(uid, r, knownTestReportIds),
+    });
+  }
+
+  for (const [supName, prof] of Object.entries(supplierProfiles)) {
+    const trimmed = supName.trim();
+    if (!trimmed) continue;
+    const safeId = makeProfileDocId('supplier', trimmed);
     const ref = doc(db, 'workspaces', uid, 'entityProfiles', safeId);
     const isCreate = !knownProfileIds.has(safeId);
-    if (isCreate) {
-      batch.set(ref, buildEntityProfilePayload(uid, 'mill', millName, prof, true));
-    } else {
-      batch.update(ref, buildEntityProfilePayload(uid, 'mill', millName, prof, false));
+    ops.push({
+      applyToBatch: (b) => {
+        if (isCreate) b.set(ref, buildEntityProfilePayload(uid, 'supplier', trimmed, prof, true));
+        else b.update(ref, buildEntityProfilePayload(uid, 'supplier', trimmed, prof, false));
+      },
+      markKnown: () => knownProfileIds.add(safeId),
+      fallbackSingle: () =>
+        syncEntityProfileToCloud(uid, 'supplier', trimmed, prof, knownProfileIds),
+    });
+  }
+
+  for (const [millName, prof] of Object.entries(millProfiles)) {
+    const trimmed = millName.trim();
+    if (!trimmed) continue;
+    const safeId = makeProfileDocId('mill', trimmed);
+    const ref = doc(db, 'workspaces', uid, 'entityProfiles', safeId);
+    const isCreate = !knownProfileIds.has(safeId);
+    ops.push({
+      applyToBatch: (b) => {
+        if (isCreate) b.set(ref, buildEntityProfilePayload(uid, 'mill', trimmed, prof, true));
+        else b.update(ref, buildEntityProfilePayload(uid, 'mill', trimmed, prof, false));
+      },
+      markKnown: () => knownProfileIds.add(safeId),
+      fallbackSingle: () =>
+        syncEntityProfileToCloud(uid, 'mill', trimmed, prof, knownProfileIds),
+    });
+  }
+
+  // 4. Commit in <= 400-doc batches (auto-recovering per doc if a stale updateDoc hits not-found)
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const chunk = ops.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      op.applyToBatch(batch);
     }
-    knownProfileIds.add(safeId);
-    count++;
+    try {
+      await batch.commit();
+      for (const op of chunk) op.markKnown();
+      totalSynced += chunk.length;
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        for (const op of chunk) {
+          await op.fallbackSingle();
+          totalSynced += 1;
+        }
+      } else {
+        handleFirestoreError(error, OperationType.WRITE, `workspaces/${uid}`);
+      }
+    }
   }
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `workspaces/${uid}`);
-  }
-
-  return count;
+  return totalSynced;
 }

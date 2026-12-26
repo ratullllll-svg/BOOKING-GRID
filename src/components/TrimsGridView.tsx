@@ -1,5 +1,4 @@
-import React, { useMemo } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import React, { memo, useMemo } from 'react';
 import {
   BellRing,
   Calendar,
@@ -10,6 +9,7 @@ import {
   Receipt,
   Trash2,
 } from 'lucide-react';
+import { DEFAULT_BUYERS, DEFAULT_SAMPLINGS, DEFAULT_SEASONS } from '../data/demoData';
 import type {
   EntityProfile,
   FabricRow,
@@ -17,7 +17,14 @@ import type {
   TrimsRow,
   TrimsViewMode,
 } from '../types';
-import { fmtNum, fmtShortDate, getEntityAlerts } from '../utils/merchLogic';
+import {
+  fmtNum,
+  fmtShortDate,
+  getEntityAlerts,
+  groupRowsByBuyerSeasonSampling,
+} from '../utils/merchLogic';
+import { BulkSelectionBar } from './BulkSelectionBar';
+import { BuyerSeasonSamplingBar } from './BuyerSeasonSamplingBar';
 
 interface TrimsGridViewProps {
   allRows: TrimsRow[];
@@ -36,72 +43,60 @@ interface TrimsGridViewProps {
   onUpdateCell: <K extends keyof TrimsRow>(rowId: string, field: K, value: TrimsRow[K]) => void;
   onCycleFlag: (rowId: string) => void;
   onAddRowForSupplier: (supplierName: string) => void;
+  onAddRowForSection: (buyer: string, season: string, sampling: string) => void;
+  onDeleteRow: (rowId: string) => void;
+  selectedIds: string[];
+  onToggleRowSelect: (rowId: string, checked: boolean) => void;
+  onToggleGroupSelect: (rowIds: string[], checked: boolean) => void;
+  onSelectAllVisible: () => void;
+  onClearSelection: () => void;
+  onDeleteSelected: () => void;
+  onDeleteAllVisible: () => void;
+  onOpenRightPanel: (supplierName: string, tab: RightPanelTab) => void;
+  selectedBuyer: string;
+  selectedSeason: string;
+  selectedSampling: string;
+  onSelectBuyer: (buyer: string) => void;
+  onSelectSeason: (season: string) => void;
+  onSelectSampling: (sampling: string) => void;
+  onClearSectionFilters: () => void;
+}
+
+const autoCellWidth = (
+  val: string | number | undefined | null,
+  minChars: number = 10,
+  maxChars: number = 48
+): React.CSSProperties => {
+  const str = String(val ?? '').trim();
+  const ch = Math.min(Math.max(str.length + 4, minChars), maxChars);
+  return { minWidth: `${ch}ch` };
+};
+
+interface TrimsGridRowProps {
+  row: TrimsRow;
+  isSelected: boolean;
+  viewMode: TrimsViewMode;
+  onToggleRowSelect: (rowId: string, checked: boolean) => void;
+  onUpdateCell: <K extends keyof TrimsRow>(rowId: string, field: K, value: TrimsRow[K]) => void;
+  onCycleFlag: (rowId: string) => void;
   onDeleteRow: (rowId: string) => void;
   onOpenRightPanel: (supplierName: string, tab: RightPanelTab) => void;
 }
 
-export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
-  allRows,
-  filteredRows,
-  fabricRows,
-  supplierProfiles,
-  millProfiles,
-  viewMode,
-  onChangeViewMode,
-  collapsedGroups,
-  onToggleGroup,
-  onToggleAllGroups,
-  showColFilters,
-  colFilters,
-  onColFilterChange,
-  onUpdateCell,
-  onCycleFlag,
-  onAddRowForSupplier,
-  onDeleteRow,
-  onOpenRightPanel,
-}) => {
-  const prefersReducedMotion = useReducedMotion();
-  const totalActQty = useMemo(
-    () => filteredRows.reduce((acc, r) => acc + (Number(r.actBookingQty) || 0), 0),
-    [filteredRows]
-  );
-
-  const groupedBySupplier = useMemo(() => {
-    const map: Record<string, TrimsRow[]> = {};
-    for (const r of filteredRows) {
-      const s = (r.supplier || 'Unassigned Supplier').trim();
-      if (!map[s]) map[s] = [];
-      map[s].push(r);
-    }
-    return Object.keys(map)
-      .sort()
-      .map((supName) => ({ supName, rows: map[supName] }));
-  }, [filteredRows]);
-
-  const renderColFilter = (key: string) => (
-    <input
-      type="text"
-      aria-label={`Filter ${key}`}
-      value={colFilters[key] || ''}
-      onChange={(e) => onColFilterChange(key, e.target.value)}
-      placeholder="Filter..."
-      className="w-full px-1.5 py-0.5 text-[11px] bg-white border border-slate-300 rounded font-normal focus:outline-none focus:border-blue-500"
-    />
-  );
-
-  const autoCellWidth = (
-    val: string | number | undefined | null,
-    minChars: number = 10,
-    maxChars: number = 48
-  ): React.CSSProperties => {
-    const str = String(val ?? '').trim();
-    const ch = Math.min(Math.max(str.length + 4, minChars), maxChars);
-    return { minWidth: `${ch}ch` };
-  };
-
-  const renderRow = (r: TrimsRow) => {
+const TrimsGridRow = memo<TrimsGridRowProps>(
+  ({
+    row: r,
+    isSelected,
+    viewMode,
+    onToggleRowSelect,
+    onUpdateCell,
+    onCycleFlag,
+    onDeleteRow,
+    onOpenRightPanel,
+  }) => {
     const rowCls =
-      r.rowColor === 'green' ? 'row-green' : r.rowColor === 'red' ? 'row-red' : 'row-default';
+      (r.rowColor === 'green' ? 'row-green' : r.rowColor === 'red' ? 'row-red' : 'row-default') +
+      (isSelected ? ' row-selected' : '');
     const dotCls =
       r.rowColor === 'green'
         ? 'bg-emerald-600 border-emerald-800'
@@ -112,7 +107,16 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
     const rowTag = r.itemCode || r.itemName || r.id;
 
     return (
-      <tr key={r.id} className={rowCls}>
+      <tr key={r.id} className={rowCls} data-testid={`trims-row-${r.id}`}>
+        <td className="grid-cell text-center px-2">
+          <input
+            type="checkbox"
+            aria-label={`Select trim row ${rowTag}`}
+            checked={isSelected}
+            onChange={(e) => onToggleRowSelect(r.id, e.target.checked)}
+            className="rounded text-[#0071e3] cursor-pointer"
+          />
+        </td>
         <td className="grid-cell text-center">
           <button
             type="button"
@@ -120,6 +124,42 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
             onClick={() => onCycleFlag(r.id)}
             title="Cycle Row Flag"
             className={`w-3 h-3 rounded-full border ${dotCls} cursor-pointer inline-block`}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            list="trims-buyer-opts"
+            aria-label={`Buyer for trim ${rowTag}`}
+            title={r.buyer}
+            style={autoCellWidth(r.buyer, 11)}
+            className="cell-input font-semibold"
+            value={r.buyer}
+            onChange={(e) => onUpdateCell(r.id, 'buyer', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            list="trims-season-opts"
+            aria-label={`Season for trim ${rowTag}`}
+            title={r.season}
+            style={autoCellWidth(r.season, 10)}
+            className="cell-input font-medium"
+            value={r.season}
+            onChange={(e) => onUpdateCell(r.id, 'season', e.target.value)}
+          />
+        </td>
+        <td className="grid-cell">
+          <input
+            type="text"
+            list="trims-sampling-opts"
+            aria-label={`Sampling stage for trim ${rowTag}`}
+            title={r.sampling}
+            style={autoCellWidth(r.sampling, 11)}
+            className="cell-input font-medium text-[#005bb5]"
+            value={r.sampling}
+            onChange={(e) => onUpdateCell(r.id, 'sampling', e.target.value)}
           />
         </td>
         <td className="grid-cell">
@@ -304,18 +344,115 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
         </td>
       </tr>
     );
-  };
+  }
+);
+
+export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
+  allRows,
+  filteredRows,
+  fabricRows,
+  supplierProfiles,
+  millProfiles,
+  viewMode,
+  onChangeViewMode,
+  collapsedGroups,
+  onToggleGroup,
+  onToggleAllGroups,
+  showColFilters,
+  colFilters,
+  onColFilterChange,
+  onUpdateCell,
+  onCycleFlag,
+  onAddRowForSupplier,
+  onAddRowForSection,
+  onDeleteRow,
+  selectedIds,
+  onToggleRowSelect,
+  onToggleGroupSelect,
+  onSelectAllVisible,
+  onClearSelection,
+  onDeleteSelected,
+  onDeleteAllVisible,
+  onOpenRightPanel,
+  selectedBuyer,
+  selectedSeason,
+  selectedSampling,
+  onSelectBuyer,
+  onSelectSeason,
+  onSelectSampling,
+  onClearSectionFilters,
+}) => {
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const allVisibleSelected =
+    filteredRows.length > 0 && filteredRows.every((r) => selectedSet.has(r.id));
+
+  const totalActQty = useMemo(
+    () => filteredRows.reduce((acc, r) => acc + (Number(r.actBookingQty) || 0), 0),
+    [filteredRows]
+  );
+
+  const groupedBySection = useMemo(
+    () => groupRowsByBuyerSeasonSampling(filteredRows),
+    [filteredRows]
+  );
+
+  const groupedBySupplier = useMemo(() => {
+    const map: Record<string, TrimsRow[]> = {};
+    for (const r of filteredRows) {
+      const s = (r.supplier || 'Unassigned Supplier').trim();
+      if (!map[s]) map[s] = [];
+      map[s].push(r);
+    }
+    return Object.keys(map)
+      .sort()
+      .map((supName) => {
+        const sRows = map[supName];
+        const totalAct = sRows.reduce((acc, x) => acc + (Number(x.actBookingQty) || 0), 0);
+        const catEntries: [string, TrimsRow[]][] =
+          viewMode === 'supplier_cat'
+            ? Object.entries(
+                sRows.reduce<Record<string, TrimsRow[]>>((acc, r) => {
+                  const c = (r.itemName || 'General').trim();
+                  if (!acc[c]) acc[c] = [];
+                  acc[c].push(r);
+                  return acc;
+                }, {})
+              ).sort(([a], [b]) => a.localeCompare(b))
+            : [];
+        return { supName, rows: sRows, totalAct, catEntries };
+      });
+  }, [filteredRows, viewMode]);
+
+  const supAlertsMap = useMemo(() => {
+    const out: Record<string, ReturnType<typeof getEntityAlerts>> = {};
+    for (const { supName } of groupedBySupplier) {
+      out[supName] = getEntityAlerts('supplier', supName, supplierProfiles, millProfiles, fabricRows);
+    }
+    return out;
+  }, [groupedBySupplier, supplierProfiles, millProfiles, fabricRows]);
+
+  const renderColFilter = (key: string) => (
+    <input
+      type="text"
+      aria-label={`Filter ${key}`}
+      value={colFilters[key] || ''}
+      onChange={(e) => onColFilterChange(key, e.target.value)}
+      placeholder="Filter..."
+      className="w-full px-1.5 py-0.5 text-[11px] bg-white border border-slate-300 rounded font-normal focus:outline-none focus:border-blue-500"
+    />
+  );
 
   return (
     <>
       {/* Sub-Bar */}
-      <div className="bg-white/60 backdrop-blur-md border-b border-slate-900/8 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="liquid-glass-track flex items-center p-0.5 rounded-full text-[11px] font-semibold">
+      <div className="bg-white/85 border-b border-slate-900/8 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
+          <div className="liquid-glass-track flex items-center p-0.5 rounded-full text-[11px] font-semibold max-w-full overflow-x-auto thin-scroll">
             {(
               [
                 { id: 'supplier_cat', label: 'Supplier → Cat' },
                 { id: 'supplier', label: 'By Supplier' },
+                { id: 'buyer_season_sampling', label: 'Buyer · Season · Sampling' },
                 { id: 'flat', label: 'Flat Grid' },
               ] as const
             ).map((opt) => {
@@ -325,18 +462,13 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeViewMode(opt.id)}
-                  className={`relative px-3 py-1 rounded-full cursor-pointer transition-colors ${
+                  className={`relative px-3 py-1 rounded-full cursor-pointer whitespace-nowrap transition-colors ${
                     active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {active && (
-                    <motion.span
-                      layoutId="trimsViewLens"
-                      transition={
-                        prefersReducedMotion
-                          ? { duration: 0 }
-                          : { type: 'spring', stiffness: 480, damping: 36 }
-                      }
+                    <span
+                      aria-hidden="true"
                       className="liquid-glass-lens absolute inset-0 rounded-full"
                     />
                   )}
@@ -381,13 +513,56 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
         </div>
       </div>
 
+      <BuyerSeasonSamplingBar
+        rows={allRows}
+        selectedBuyer={selectedBuyer}
+        selectedSeason={selectedSeason}
+        selectedSampling={selectedSampling}
+        onSelectBuyer={onSelectBuyer}
+        onSelectSeason={onSelectSeason}
+        onSelectSampling={onSelectSampling}
+        onClearSection={onClearSectionFilters}
+      />
+
+      <BulkSelectionBar
+        visibleCount={filteredRows.length}
+        selectedCount={selectedIds.length}
+        allVisibleSelected={allVisibleSelected}
+        itemLabel="trim items"
+        onSelectAll={onSelectAllVisible}
+        onClearSelection={onClearSelection}
+        onDeleteSelected={onDeleteSelected}
+        onSelectAllAndDelete={onDeleteAllVisible}
+      />
+
       {/* Main Scrollable Grid */}
       <div className="flex-1 overflow-auto thin-scroll relative">
         <table className="border-collapse w-max min-w-full text-xs">
           <thead className="sticky-thead">
-            <tr className="bg-slate-100/90 backdrop-blur-md text-[11px] font-semibold text-slate-700 border-b border-slate-300/80">
+            <tr className="bg-slate-100 text-[11px] font-semibold text-slate-700 border-b border-slate-300/80">
+              <th className="border-r border-slate-300 px-2 py-2 text-center w-[34px]">
+                <input
+                  type="checkbox"
+                  aria-label="Select all visible trims rows"
+                  checked={allVisibleSelected}
+                  onChange={(e) =>
+                    e.target.checked ? onSelectAllVisible() : onClearSelection()
+                  }
+                  title="Select All Visible Trims Rows"
+                  className="rounded text-[#0071e3] cursor-pointer"
+                />
+              </th>
               <th className="border-r border-slate-200 px-1.5 py-2 text-center min-w-[38px]">
                 Flag
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[100px]">
+                Buyer
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[96px]">
+                Season
+              </th>
+              <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[102px]">
+                Sampling
               </th>
               <th className="border-r border-slate-200 px-2 py-2 text-left min-w-[140px]">
                 Supplier
@@ -430,6 +605,10 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
             {showColFilters && (
               <tr className="bg-slate-50 border-b border-slate-300">
                 <th className="border-r border-slate-200 p-1" />
+                <th className="border-r border-slate-200 p-1" />
+                <th className="border-r border-slate-200 p-1">{renderColFilter('buyer')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('season')}</th>
+                <th className="border-r border-slate-200 p-1">{renderColFilter('sampling')}</th>
                 <th className="border-r border-slate-200 p-1">{renderColFilter('supplier')}</th>
                 <th className="border-r border-slate-200 p-1">{renderColFilter('itemName')}</th>
                 <th className="border-r border-slate-200 p-1">{renderColFilter('itemCode')}</th>
@@ -457,44 +636,119 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           <tbody>
             {filteredRows.length === 0 ? (
               <tr>
-                <td colSpan={16} className="py-16 text-center text-slate-500 bg-white">
+                <td colSpan={20} className="py-16 text-center text-slate-500 bg-white">
                   No trims rows match current filters.
                 </td>
               </tr>
             ) : viewMode === 'flat' ? (
-              filteredRows.map(renderRow)
+              filteredRows.map((r) => (
+                <TrimsGridRow
+                  key={r.id}
+                  row={r}
+                  isSelected={selectedSet.has(r.id)}
+                  viewMode={viewMode}
+                  onToggleRowSelect={onToggleRowSelect}
+                  onUpdateCell={onUpdateCell}
+                  onCycleFlag={onCycleFlag}
+                  onDeleteRow={onDeleteRow}
+                  onOpenRightPanel={onOpenRightPanel}
+                />
+              ))
+            ) : viewMode === 'buyer_season_sampling' ? (
+              groupedBySection.map((group) => {
+                const collapsed = Boolean(collapsedGroups[group.key]);
+                const rowIds = group.rows.map((r) => r.id);
+                const allGroupSelected =
+                  group.rows.length > 0 && group.rows.every((r) => selectedSet.has(r.id));
+                const groupAct = group.rows.reduce(
+                  (acc, x) => acc + (Number(x.actBookingQty) || 0),
+                  0
+                );
+                return (
+                  <React.Fragment key={group.key}>
+                    <tr className="bg-slate-200/90 border-b border-slate-300/75">
+                      <td colSpan={20} className="p-0">
+                        <div className="sticky left-0 inline-flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select all trim items in ${group.buyer} ${group.season} ${group.sampling}`}
+                            checked={allGroupSelected}
+                            onChange={(e) => onToggleGroupSelect(rowIds, e.target.checked)}
+                            className="rounded text-[#0071e3] cursor-pointer"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onToggleGroup(group.key)}
+                            className="flex items-center gap-1.5 font-bold text-xs text-slate-900 cursor-pointer"
+                          >
+                            {collapsed ? (
+                              <ChevronRight className="w-3.5 h-3.5 text-slate-600" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5 text-slate-600" />
+                            )}
+                            <span>{group.buyer}</span>
+                            <span className="text-slate-400">›</span>
+                            <span className="text-slate-800">{group.season}</span>
+                            <span className="text-slate-400">›</span>
+                            <span className="px-2 py-0.5 rounded-full bg-blue-100 text-[#005bb5] text-[11px]">
+                              {group.sampling}
+                            </span>
+                          </button>
+                          <span className="text-[11px] font-mono text-slate-600 tabular-nums">
+                            {group.rows.length} items · Qty {fmtNum(groupAct)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAddRowForSection(group.buyer, group.season, group.sampling)
+                            }
+                            aria-label={`Add trim item to ${group.buyer} ${group.season} ${group.sampling}`}
+                            className="mac-btn-dark px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                          >
+                            + Item
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                    {!collapsed &&
+                      group.rows.map((r) => (
+                        <TrimsGridRow
+                          key={r.id}
+                          row={r}
+                          isSelected={selectedSet.has(r.id)}
+                          viewMode={viewMode}
+                          onToggleRowSelect={onToggleRowSelect}
+                          onUpdateCell={onUpdateCell}
+                          onCycleFlag={onCycleFlag}
+                          onDeleteRow={onDeleteRow}
+                          onOpenRightPanel={onOpenRightPanel}
+                        />
+                      ))}
+                  </React.Fragment>
+                );
+              })
             ) : (
-              groupedBySupplier.map(({ supName, rows: sRows }) => {
+              groupedBySupplier.map(({ supName, rows: sRows, totalAct, catEntries }) => {
                 const gKey = `sup::${supName}`;
                 const collapsed = Boolean(collapsedGroups[gKey]);
-                const alerts = getEntityAlerts(
-                  'supplier',
-                  supName,
-                  supplierProfiles,
-                  millProfiles,
-                  fabricRows
-                );
-                const totalAct = sRows.reduce((acc, x) => acc + (Number(x.actBookingQty) || 0), 0);
-
-                // Category sub-grouping when viewMode === 'supplier_cat'
-                const catEntries: [string, TrimsRow[]][] =
-                  viewMode === 'supplier_cat'
-                    ? Object.entries(
-                        sRows.reduce<Record<string, TrimsRow[]>>((acc, r) => {
-                          const c = (r.itemName || 'General').trim();
-                          if (!acc[c]) acc[c] = [];
-                          acc[c].push(r);
-                          return acc;
-                        }, {})
-                      ).sort(([a], [b]) => a.localeCompare(b))
-                    : [];
+                const alerts = supAlertsMap[supName];
+                const supRowIds = sRows.map((r) => r.id);
+                const allSupSelected =
+                  sRows.length > 0 && sRows.every((r) => selectedSet.has(r.id));
 
                 return (
                   <React.Fragment key={supName}>
-                    <tr className="bg-slate-200/60 backdrop-blur-sm border-b border-slate-300/75">
-                      <td colSpan={16} className="p-0">
+                    <tr className="bg-slate-200/90 border-b border-slate-300/75">
+                      <td colSpan={20} className="p-0">
                         <div className="sticky left-0 inline-flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5">
                           <div className="flex items-center gap-2.5">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select all trim rows for supplier ${supName}`}
+                              checked={allSupSelected}
+                              onChange={(e) => onToggleGroupSelect(supRowIds, e.target.checked)}
+                              className="rounded text-[#0071e3] cursor-pointer"
+                            />
                             <button
                               type="button"
                               onClick={() => onToggleGroup(gKey)}
@@ -509,6 +763,13 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
                             </button>
                             <span className="text-[11px] font-mono text-slate-600 tabular-nums">
                               {sRows.length} items · Qty {fmtNum(totalAct)}
+                              {alerts.profile.piNo && alerts.profile.piNo !== 'not shared'
+                                ? ` · PI ${alerts.profile.piNo}`
+                                : ''}
+                              {alerts.profile.paymentStatus &&
+                              alerts.profile.paymentStatus !== 'Pending'
+                                ? ` · ${alerts.profile.paymentStatus}`
+                                : ''}
                             </span>
                             {alerts.isInhouse && (
                               <>
@@ -607,7 +868,7 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
                             return (
                               <React.Fragment key={cKey}>
                                 <tr className="bg-white/75 border-b border-slate-200/80">
-                                  <td colSpan={16} className="p-0">
+                                  <td colSpan={20} className="p-0">
                                     <div className="sticky left-0 inline-flex items-center pl-7 pr-3 py-1">
                                       <button
                                         type="button"
@@ -627,11 +888,36 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
                                     </div>
                                   </td>
                                 </tr>
-                                {!cCollapsed && cRows.map(renderRow)}
+                                {!cCollapsed &&
+                                  cRows.map((r) => (
+                                    <TrimsGridRow
+                                      key={r.id}
+                                      row={r}
+                                      isSelected={selectedSet.has(r.id)}
+                                      viewMode={viewMode}
+                                      onToggleRowSelect={onToggleRowSelect}
+                                      onUpdateCell={onUpdateCell}
+                                      onCycleFlag={onCycleFlag}
+                                      onDeleteRow={onDeleteRow}
+                                      onOpenRightPanel={onOpenRightPanel}
+                                    />
+                                  ))}
                               </React.Fragment>
                             );
                           })
-                        : sRows.map(renderRow))}
+                        : sRows.map((r) => (
+                            <TrimsGridRow
+                              key={r.id}
+                              row={r}
+                              isSelected={selectedSet.has(r.id)}
+                              viewMode={viewMode}
+                              onToggleRowSelect={onToggleRowSelect}
+                              onUpdateCell={onUpdateCell}
+                              onCycleFlag={onCycleFlag}
+                              onDeleteRow={onDeleteRow}
+                              onOpenRightPanel={onOpenRightPanel}
+                            />
+                          )))}
                   </React.Fragment>
                 );
               })
@@ -639,6 +925,22 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           </tbody>
         </table>
       </div>
+
+      <datalist id="trims-buyer-opts">
+        {DEFAULT_BUYERS.map((b) => (
+          <option key={b} value={b} />
+        ))}
+      </datalist>
+      <datalist id="trims-season-opts">
+        {DEFAULT_SEASONS.map((s) => (
+          <option key={s} value={s} />
+        ))}
+      </datalist>
+      <datalist id="trims-sampling-opts">
+        {DEFAULT_SAMPLINGS.map((sm) => (
+          <option key={sm} value={sm} />
+        ))}
+      </datalist>
     </>
   );
 };

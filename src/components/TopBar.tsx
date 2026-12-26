@@ -1,10 +1,10 @@
-import React, { useEffect, useRef } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import React, { memo, useEffect, useRef } from 'react';
 import {
   Bell,
   BellRing,
   Cloud,
   Download,
+  FlaskConical,
   Layers,
   LayoutDashboard,
   LogIn,
@@ -19,6 +19,8 @@ import {
 import type { AlertItem, EntityType, PageId, RightPanelTab } from '../types';
 import { fmtShortDate } from '../utils/merchLogic';
 import { REF_DATE } from '../data/demoData';
+import { useAnimatedPresence } from '../hooks/useAnimatedPresence';
+import { POPOVER_SPRING_ENTER_MS, POPOVER_SPRING_EXIT_MS } from '../utils/modalTransition';
 
 interface TopBarProps {
   activePage: PageId;
@@ -28,10 +30,13 @@ interface TopBarProps {
   activeFilterCount: number;
   seasons: string[];
   buyers: string[];
+  samplings: string[];
   selectedSeason: string;
   selectedBuyer: string;
+  selectedSampling: string;
   onSeasonChange: (val: string) => void;
   onBuyerChange: (val: string) => void;
+  onSamplingChange: (val: string) => void;
   globalSearch: string;
   onGlobalSearchChange: (val: string) => void;
   alerts: AlertItem[];
@@ -51,14 +56,7 @@ interface TopBarProps {
   onManualSyncCloud: () => void;
 }
 
-const APPLE_SPRING = {
-  type: 'spring' as const,
-  stiffness: 430,
-  damping: 34,
-  mass: 0.85,
-};
-
-export const TopBar: React.FC<TopBarProps> = ({
+export const TopBar: React.FC<TopBarProps> = memo(({
   activePage,
   onSwitchPage,
   leftExpanded,
@@ -66,10 +64,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeFilterCount,
   seasons,
   buyers,
+  samplings,
   selectedSeason,
   selectedBuyer,
+  selectedSampling,
   onSeasonChange,
   onBuyerChange,
+  onSamplingChange,
   globalSearch,
   onGlobalSearchChange,
   alerts,
@@ -90,7 +91,11 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
   const bellBtnRef = useRef<HTMLButtonElement>(null);
-  const prefersReducedMotion = useReducedMotion();
+  const { mounted: notifMounted, isClosing: notifClosing } = useAnimatedPresence(
+    notifOpen,
+    POPOVER_SPRING_EXIT_MS,
+    POPOVER_SPRING_ENTER_MS
+  );
 
   useEffect(() => {
     if (!notifOpen) return;
@@ -116,14 +121,25 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, [notifOpen, onCloseNotif]);
 
-  const navItems: { id: PageId; label: string; icon: React.ReactNode }[] = [
-    { id: 'trims', label: 'Trims Grid', icon: <Scissors className="w-3.5 h-3.5" /> },
-    { id: 'fabric', label: 'Fabric Grid', icon: <Layers className="w-3.5 h-3.5" /> },
-    { id: 'summary', label: 'Summary Dashboard', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
+  const navItems: { id: PageId; label: string; shortLabel: string; icon: React.ReactNode }[] = [
+    { id: 'trims', label: 'Trims Grid', shortLabel: 'Trims', icon: <Scissors className="w-3.5 h-3.5" /> },
+    { id: 'fabric', label: 'Fabric Grid', shortLabel: 'Fabric', icon: <Layers className="w-3.5 h-3.5" /> },
+    {
+      id: 'summary',
+      label: 'Summary Dashboard',
+      shortLabel: 'Summary',
+      icon: <LayoutDashboard className="w-3.5 h-3.5" />,
+    },
+    {
+      id: 'testReports',
+      label: 'Test Reports',
+      shortLabel: 'Test Reports',
+      icon: <FlaskConical className="w-3.5 h-3.5" />,
+    },
   ];
 
   return (
-    <header className="h-[52px] liquid-glass rounded-[20px] px-3 flex items-center justify-between gap-2 xl:gap-3 shrink-0 z-30">
+    <header className="h-[52px] liquid-glass rounded-[20px] px-3 flex items-center justify-between gap-2 xl:gap-3 shrink-0 z-30 overflow-x-auto md:overflow-visible thin-scroll">
       {/* Left: Sidebar Toggle, Brand, 3-Page Liquid Segmented Switcher */}
       <div className="flex items-center gap-2 shrink-0">
         <button
@@ -167,28 +183,22 @@ export const TopBar: React.FC<TopBarProps> = ({
                 }`}
               >
                 {active && (
-                  <motion.span
-                    layoutId="merchTopNavLens"
-                    transition={prefersReducedMotion ? { duration: 0.01 } : APPLE_SPRING}
+                  <span
+                    aria-hidden="true"
                     className="liquid-glass-lens absolute inset-0 rounded-full -z-10"
                   />
                 )}
                 {item.icon}
-                {item.id === 'summary' ? (
-                  <span>
-                    Summary<span className="hidden 2xl:inline"> Dashboard</span>
-                  </span>
-                ) : (
-                  <span>{item.label}</span>
-                )}
+                <span className="2xl:hidden">{item.shortLabel}</span>
+                <span className="hidden 2xl:inline">{item.label}</span>
               </button>
             );
           })}
         </nav>
       </div>
 
-      {/* Center: Season, Buyer & Global Search */}
-      <div className="flex items-center gap-1.5 flex-1 max-w-xl min-w-0 py-0.5">
+      {/* Center: Season, Buyer, Sampling & Global Search */}
+      <div className="flex items-center gap-1.5 flex-1 max-w-2xl min-w-0 py-0.5">
         <select
           aria-label="Filter by Season"
           value={seasons.includes(selectedSeason) ? selectedSeason : 'ALL'}
@@ -213,6 +223,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           {buyers.map((b) => (
             <option key={b} value={b}>
               {b}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Filter by Sampling"
+          value={samplings.includes(selectedSampling) ? selectedSampling : 'ALL'}
+          onChange={(e) => onSamplingChange(e.target.value)}
+          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden xl:block cursor-pointer shrink-0"
+        >
+          <option value="ALL">All Samplings</option>
+          {samplings.map((sm) => (
+            <option key={sm} value={sm}>
+              {sm}
             </option>
           ))}
         </select>
@@ -261,26 +285,17 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </button>
 
-          <AnimatePresence>
-            {notifOpen && (
-              <motion.div
-                ref={popoverRef}
-                role="dialog"
-                aria-label="Live Alerts and Inbound Warnings"
-                initial={
-                  prefersReducedMotion
-                    ? { opacity: 1 }
-                    : { opacity: 0, y: -10, scale: 0.96 }
-                }
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, y: -8, scale: 0.96 }
-                }
-                transition={prefersReducedMotion ? { duration: 0.01 } : APPLE_SPRING}
-                className="absolute right-0 top-[42px] w-[405px] max-h-[75vh] liquid-glass-strong rounded-[24px] z-50 flex flex-col overflow-hidden origin-top-right"
-              >
+          {notifMounted && (
+            <div
+              ref={popoverRef}
+              role="dialog"
+              aria-label="Live Alerts and Inbound Warnings"
+              className={`absolute right-0 top-[42px] w-[405px] max-h-[75vh] liquid-glass-modal rounded-[24px] z-50 flex flex-col overflow-hidden origin-top-right ${
+                notifClosing
+                  ? 'popover-spring-exit pointer-events-none'
+                  : 'popover-spring-enter'
+              }`}
+            >
                 <div className="px-4 py-3 border-b border-slate-900/8 flex items-center justify-between bg-white/45">
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-orange-500 orange-dot-pulse" />
@@ -364,10 +379,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                       );
                     })
                   )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+              </div>
+            </div>
+          )}
         </div>
 
         {activePage !== 'summary' && (
@@ -410,7 +424,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               disabled={cloudBusy}
               onClick={onManualSyncCloud}
-              title={`Signed in as ${userEmail} — Click to sync starter snapshot to Firestore`}
+              title={`Signed in as ${userEmail} — Click to sync full workspace to Firestore`}
               className="h-[28px] px-2.5 rounded-full mac-btn-primary disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Cloud className="w-3.5 h-3.5" />
@@ -444,4 +458,4 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
     </header>
   );
-};
+});

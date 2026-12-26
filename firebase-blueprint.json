@@ -15,7 +15,7 @@
         "activePage": {
           "type": "string",
           "description": "Currently active merchandising page view.",
-          "enum": ["fabric", "trims", "summary"],
+          "enum": ["fabric", "trims", "summary", "testReports"],
           "maxLength": 16
         },
         "bulkDate": {
@@ -163,6 +163,10 @@
           "type": "string",
           "maxLength": 80
         },
+        "sampling": {
+          "type": "string",
+          "maxLength": 40
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -194,6 +198,7 @@
         "rowColor",
         "season",
         "buyer",
+        "sampling",
         "createdAt",
         "updatedAt"
       ]
@@ -279,6 +284,10 @@
           "type": "string",
           "maxLength": 80
         },
+        "sampling": {
+          "type": "string",
+          "maxLength": 40
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -308,6 +317,7 @@
         "rowColor",
         "season",
         "buyer",
+        "sampling",
         "createdAt",
         "updatedAt"
       ]
@@ -443,6 +453,155 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "TestReportRow": {
+      "title": "TestReportRow",
+      "description": "Garment and Fabric lab test report tracking record for Levi's, Orbico, or Liverpool.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "account": {
+          "type": "string",
+          "enum": ["Levi's", "Orbico", "Liverpool"],
+          "maxLength": 32
+        },
+        "rowColor": {
+          "type": "string",
+          "enum": ["default", "green", "red"],
+          "maxLength": 16
+        },
+        "buyer": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "season": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "sampling": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "poNo": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "styleName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "pc5": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "colorwayCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "materialCode": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "mill": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "washColor": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "labName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "garmentPackage": {
+          "type": "string",
+          "enum": ["", "FULL TEST", "PARTIAL TEST"],
+          "maxLength": 24
+        },
+        "garmentReportNo": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "garmentTestResult": {
+          "type": "string",
+          "enum": ["", "ACCEPTED", "REJECTED", "PENDING", "FAIL BUT REPORT NOT PUBLISHED"],
+          "maxLength": 40
+        },
+        "garmentReportDate": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "garmentReportRemarks": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "fabricPackage": {
+          "type": "string",
+          "enum": ["", "FULL TEST", "PARTIAL TEST"],
+          "maxLength": 24
+        },
+        "fabricTestNo": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "fabricTestResult": {
+          "type": "string",
+          "enum": ["", "ACCEPTED", "REJECTED", "PENDING", "FAIL BUT REPORT NOT PUBLISHED"],
+          "maxLength": 40
+        },
+        "fabricReportRemarks": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "account",
+        "rowColor",
+        "buyer",
+        "season",
+        "sampling",
+        "poNo",
+        "styleName",
+        "pc5",
+        "colorwayCode",
+        "materialCode",
+        "mill",
+        "washColor",
+        "labName",
+        "garmentPackage",
+        "garmentReportNo",
+        "garmentTestResult",
+        "garmentReportDate",
+        "garmentReportRemarks",
+        "fabricPackage",
+        "fabricTestNo",
+        "fabricTestResult",
+        "fabricReportRemarks",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -461,6 +620,10 @@
     "/workspaces/{workspaceId}/entityProfiles/{profileId}": {
       "schema": { "$ref": "#/entities/EntityProfile" },
       "description": "Supplier and mill profiles (dates, PI, docs) belonging to a user's workspace."
+    },
+    "/workspaces/{workspaceId}/testReports/{reportId}": {
+      "schema": { "$ref": "#/entities/TestReportRow" },
+      "description": "Garment and fabric lab test reports for Levi's, Orbico, and Liverpool."
     }
   }
 }

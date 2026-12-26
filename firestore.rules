@@ -32,6 +32,7 @@ service cloud.firestore {
     function isParentWorkspaceOwner(workspaceId) {
       return isSignedIn() &&
         request.auth.uid == workspaceId &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
         get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
     }
 
@@ -69,7 +70,7 @@ service cloud.firestore {
         data.ownerId == workspaceId &&
         data.activePage is string &&
         data.activePage.size() <= 16 &&
-        data.activePage in ['fabric', 'trims', 'summary'] &&
+        data.activePage in ['fabric', 'trims', 'summary', 'testReports'] &&
         data.bulkDate is string &&
         data.bulkDate.size() <= 20 &&
         data.bulkPersonName is string &&
@@ -108,6 +109,7 @@ service cloud.firestore {
           'rowColor',
           'season',
           'buyer',
+          'sampling',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -133,6 +135,7 @@ service cloud.firestore {
           'rowColor',
           'season',
           'buyer',
+          'sampling',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -169,6 +172,7 @@ service cloud.firestore {
         data.rowColor in ['default', 'green', 'red'] &&
         data.season is string && data.season.size() <= 40 &&
         data.buyer is string && data.buyer.size() <= 80 &&
+        data.sampling is string && data.sampling.size() <= 40 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -194,6 +198,7 @@ service cloud.firestore {
           'rowColor',
           'season',
           'buyer',
+          'sampling',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -217,6 +222,7 @@ service cloud.firestore {
           'rowColor',
           'season',
           'buyer',
+          'sampling',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -249,6 +255,7 @@ service cloud.firestore {
         data.rowColor in ['default', 'green', 'red'] &&
         data.season is string && data.season.size() <= 40 &&
         data.buyer is string && data.buyer.size() <= 80 &&
+        data.sampling is string && data.sampling.size() <= 40 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -349,12 +356,117 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidTestReportRow(data, workspaceId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'workspaceId',
+          'account',
+          'rowColor',
+          'buyer',
+          'season',
+          'sampling',
+          'poNo',
+          'styleName',
+          'pc5',
+          'colorwayCode',
+          'materialCode',
+          'mill',
+          'washColor',
+          'labName',
+          'garmentPackage',
+          'garmentReportNo',
+          'garmentTestResult',
+          'garmentReportDate',
+          'garmentReportRemarks',
+          'fabricPackage',
+          'fabricTestNo',
+          'fabricTestResult',
+          'fabricReportRemarks',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'workspaceId',
+          'account',
+          'rowColor',
+          'buyer',
+          'season',
+          'sampling',
+          'poNo',
+          'styleName',
+          'pc5',
+          'colorwayCode',
+          'materialCode',
+          'mill',
+          'washColor',
+          'labName',
+          'garmentPackage',
+          'garmentReportNo',
+          'garmentTestResult',
+          'garmentReportDate',
+          'garmentReportRemarks',
+          'fabricPackage',
+          'fabricTestNo',
+          'fabricTestResult',
+          'fabricReportRemarks',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId == request.auth.uid &&
+        data.workspaceId is string &&
+        data.workspaceId.size() >= 1 &&
+        data.workspaceId.size() <= 128 &&
+        data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.workspaceId == workspaceId &&
+        data.account is string &&
+        data.account.size() <= 32 &&
+        data.account in ["Levi's", 'Orbico', 'Liverpool'] &&
+        data.rowColor is string &&
+        data.rowColor.size() <= 16 &&
+        data.rowColor in ['default', 'green', 'red'] &&
+        data.buyer is string && data.buyer.size() <= 80 &&
+        data.season is string && data.season.size() <= 40 &&
+        data.sampling is string && data.sampling.size() <= 40 &&
+        data.poNo is string && data.poNo.size() <= 80 &&
+        data.styleName is string && data.styleName.size() <= 160 &&
+        data.pc5 is string && data.pc5.size() <= 64 &&
+        data.colorwayCode is string && data.colorwayCode.size() <= 64 &&
+        data.materialCode is string && data.materialCode.size() <= 80 &&
+        data.mill is string && data.mill.size() <= 120 &&
+        data.washColor is string && data.washColor.size() <= 120 &&
+        data.labName is string && data.labName.size() <= 120 &&
+        data.garmentPackage is string &&
+        data.garmentPackage.size() <= 24 &&
+        data.garmentPackage in ['', 'FULL TEST', 'PARTIAL TEST'] &&
+        data.garmentReportNo is string && data.garmentReportNo.size() <= 160 &&
+        data.garmentTestResult is string &&
+        data.garmentTestResult.size() <= 40 &&
+        data.garmentTestResult in ['', 'ACCEPTED', 'REJECTED', 'PENDING', 'FAIL BUT REPORT NOT PUBLISHED'] &&
+        data.garmentReportDate is string && data.garmentReportDate.size() <= 24 &&
+        data.garmentReportRemarks is string && data.garmentReportRemarks.size() <= 300 &&
+        data.fabricPackage is string &&
+        data.fabricPackage.size() <= 24 &&
+        data.fabricPackage in ['', 'FULL TEST', 'PARTIAL TEST'] &&
+        data.fabricTestNo is string && data.fabricTestNo.size() <= 160 &&
+        data.fabricTestResult is string &&
+        data.fabricTestResult.size() <= 40 &&
+        data.fabricTestResult in ['', 'ACCEPTED', 'REJECTED', 'PENDING', 'FAIL BUT REPORT NOT PUBLISHED'] &&
+        data.fabricReportRemarks is string && data.fabricReportRemarks.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Match Blocks
     match /workspaces/{workspaceId} {
       allow get: if isSignedIn() &&
         isValidId(workspaceId) &&
         request.auth.uid == workspaceId &&
-        existing().ownerId == request.auth.uid;
+        (resource == null || existing().ownerId == request.auth.uid);
 
       allow create: if isVerifiedUser() &&
         isValidId(workspaceId) &&
@@ -395,8 +507,7 @@ service cloud.firestore {
         allow get: if isSignedIn() &&
           isValidId(workspaceId) &&
           isValidId(rowId) &&
-          existing().ownerId == request.auth.uid &&
-          existing().workspaceId == workspaceId &&
+          (resource == null || (existing().ownerId == request.auth.uid && existing().workspaceId == workspaceId)) &&
           isParentWorkspaceOwner(workspaceId);
 
         allow list: if isSignedIn() &&
@@ -456,6 +567,7 @@ service cloud.firestore {
               'rowColor',
               'season',
               'buyer',
+              'sampling',
               'updatedAt'
             ])
           );
@@ -473,8 +585,7 @@ service cloud.firestore {
         allow get: if isSignedIn() &&
           isValidId(workspaceId) &&
           isValidId(rowId) &&
-          existing().ownerId == request.auth.uid &&
-          existing().workspaceId == workspaceId &&
+          (resource == null || (existing().ownerId == request.auth.uid && existing().workspaceId == workspaceId)) &&
           isParentWorkspaceOwner(workspaceId);
 
         allow list: if isSignedIn() &&
@@ -522,6 +633,7 @@ service cloud.firestore {
               'rowColor',
               'season',
               'buyer',
+              'sampling',
               'updatedAt'
             ])
           );
@@ -539,8 +651,7 @@ service cloud.firestore {
         allow get: if isSignedIn() &&
           isValidId(workspaceId) &&
           isValidId(profileId) &&
-          existing().ownerId == request.auth.uid &&
-          existing().workspaceId == workspaceId &&
+          (resource == null || (existing().ownerId == request.auth.uid && existing().workspaceId == workspaceId)) &&
           isParentWorkspaceOwner(workspaceId);
 
         allow list: if isSignedIn() &&
@@ -607,6 +718,76 @@ service cloud.firestore {
         allow delete: if isVerifiedUser() &&
           isValidId(workspaceId) &&
           isValidId(profileId) &&
+          existing().ownerId == request.auth.uid &&
+          existing().workspaceId == workspaceId &&
+          isParentWorkspaceOwner(workspaceId);
+      }
+
+      // Subcollection 4: Levi's, Orbico & Liverpool Test Reports
+      match /testReports/{reportId} {
+        allow get: if isSignedIn() &&
+          isValidId(workspaceId) &&
+          isValidId(reportId) &&
+          (resource == null || (existing().ownerId == request.auth.uid && existing().workspaceId == workspaceId)) &&
+          isParentWorkspaceOwner(workspaceId);
+
+        allow list: if isSignedIn() &&
+          resource.data.ownerId == request.auth.uid &&
+          resource.data.workspaceId == workspaceId &&
+          isParentWorkspaceOwner(workspaceId);
+
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(reportId) &&
+          isValidTestReportRow(incoming(), workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentWorkspaceOwner(workspaceId);
+
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(reportId) &&
+          isValidTestReportRow(incoming(), workspaceId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isParentWorkspaceOwner(workspaceId) &&
+          (
+            // Action 1: Cycle row highlight flag
+            incoming().diff(existing()).affectedKeys().hasOnly(['rowColor', 'updatedAt']) ||
+            // Action 2: Update garment or fabric lab test report fields
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'account',
+              'rowColor',
+              'buyer',
+              'season',
+              'sampling',
+              'poNo',
+              'styleName',
+              'pc5',
+              'colorwayCode',
+              'materialCode',
+              'mill',
+              'washColor',
+              'labName',
+              'garmentPackage',
+              'garmentReportNo',
+              'garmentTestResult',
+              'garmentReportDate',
+              'garmentReportRemarks',
+              'fabricPackage',
+              'fabricTestNo',
+              'fabricTestResult',
+              'fabricReportRemarks',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(reportId) &&
           existing().ownerId == request.auth.uid &&
           existing().workspaceId == workspaceId &&
           isParentWorkspaceOwner(workspaceId);

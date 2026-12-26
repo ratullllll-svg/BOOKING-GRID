@@ -1,5 +1,4 @@
 import React, { useRef } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
 import { Paperclip, Trash2, Upload, X } from 'lucide-react';
 import type {
   DocsSharedStatus,
@@ -26,10 +25,22 @@ interface RightDetailPanelProps {
     entityType: EntityType,
     entityName: string,
     field: K,
-    value: EntityProfile[K]
+    value: EntityProfile[K],
+    season?: string,
+    buyer?: string
   ) => void;
-  onQuickMakeReq: (entityType: EntityType, entityName: string) => void;
-  onQuickMarkInhouse: (entityType: EntityType, entityName: string) => void;
+  onQuickMakeReq: (
+    entityType: EntityType,
+    entityName: string,
+    season?: string,
+    buyer?: string
+  ) => void;
+  onQuickMarkInhouse: (
+    entityType: EntityType,
+    entityName: string,
+    season?: string,
+    buyer?: string
+  ) => void;
   onUploadAttachment: (
     entityType: EntityType,
     entityName: string,
@@ -49,19 +60,13 @@ interface RightDetailPanelProps {
   onUploadPiFile: (file: File) => void;
   onLoadSamplePi: () => void;
   onSyncParsedPi: () => void;
+  onRenameEntity?: (entityType: EntityType, oldName: string, newName: string) => void;
 }
 
 const PI_STATUSES: PiStatus[] = ['Pending', 'Received', 'Checked', 'Revised', 'Approved'];
 const PAYMENT_STATUSES: PaymentStatus[] = ['LC Shared', 'RTGS Shared', 'TT Shared', 'Pending'];
 const EBS_STATUSES: PiEbsStatus[] = ['Pending', 'Done', 'N/A'];
 const DOCS_STATUSES: DocsSharedStatus[] = ['Yes', 'No', 'Partial'];
-
-const APPLE_SPRING = {
-  type: 'spring' as const,
-  stiffness: 430,
-  damping: 34,
-  mass: 0.85,
-};
 
 export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
   panel,
@@ -79,11 +84,16 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
   onUploadPiFile,
   onLoadSamplePi,
   onSyncParsedPi,
+  onRenameEntity,
 }) => {
   const ttInputRef = useRef<HTMLInputElement>(null);
   const pklInputRef = useRef<HTMLInputElement>(null);
   const piFileInputRef = useRef<HTMLInputElement>(null);
-  const prefersReducedMotion = useReducedMotion();
+  const [nameDraft, setNameDraft] = React.useState(panel.entityName);
+
+  React.useEffect(() => {
+    setNameDraft(panel.entityName);
+  }, [panel.entityName, panel.entityType]);
 
   const isOpen = panel.open && Boolean(panel.entityName) && Boolean(profile) && Boolean(alerts);
   const isMill = panel.entityType === 'mill';
@@ -115,7 +125,16 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
         id={`rp-${field}`}
         type="date"
         value={value || ''}
-        onChange={(e) => onUpdateField(panel.entityType, panel.entityName, field, e.target.value)}
+        onChange={(e) =>
+          onUpdateField(
+            panel.entityType,
+            panel.entityName,
+            field,
+            e.target.value,
+            panel.season,
+            panel.buyer
+          )
+        }
         className={`w-full rounded-xl px-2.5 py-1.5 font-mono text-xs ${
           highlightWarn
             ? 'border border-orange-400 ring-2 ring-orange-300/60 bg-orange-50/70 focus:outline-none'
@@ -193,12 +212,12 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
         opacity: isOpen ? 1 : 0,
         marginLeft: isOpen ? 0 : -10,
       }}
-      className={`flex flex-col z-20 shrink-0 overflow-hidden transition-[width,opacity,margin] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-        isOpen ? 'liquid-glass-strong rounded-[20px]' : 'pointer-events-none border-0 shadow-none'
+      className={`flex flex-col z-20 shrink-0 overflow-hidden transition-[width,opacity,margin] duration-[340ms] ease-[cubic-bezier(0.22,1.14,0.36,1)] ${
+        isOpen ? 'liquid-glass-modal rounded-[20px]' : 'pointer-events-none border-0 shadow-none'
       }`}
     >
       {isOpen && profile && alerts && (
-        <div className="w-[426px] h-full flex flex-col">
+        <div className="drawer-spring-enter w-[426px] h-full flex flex-col">
           {/* Header */}
           <div className="px-4 py-3 border-b border-slate-900/8 flex items-center justify-between bg-white/45 shrink-0">
             <div className="min-w-0">
@@ -208,8 +227,20 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                   · {isMill ? 'Fabric Mill' : 'Trims Supplier'}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {isMill ? 'Mill-level' : 'Supplier-level'} schedule, PI, documents &amp; invoice analyzer
+              <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                {panel.season && panel.buyer ? (
+                  <>
+                    <span className="font-semibold text-[#005bb5]">
+                      {panel.season} · {panel.buyer}
+                    </span>{' '}
+                    · schedule, PI &amp; docs
+                  </>
+                ) : (
+                  <>
+                    {isMill ? 'Mill-level' : 'Supplier-level'} schedule, PI, documents &amp; invoice
+                    analyzer
+                  </>
+                )}
               </p>
             </div>
             <button
@@ -250,9 +281,8 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                     }`}
                   >
                     {active && (
-                      <motion.span
-                        layoutId="rightPanelTabLens"
-                        transition={prefersReducedMotion ? { duration: 0.01 } : APPLE_SPRING}
+                      <span
+                        aria-hidden="true"
                         className="liquid-glass-lens absolute inset-0 rounded-full"
                       />
                     )}
@@ -265,12 +295,7 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
 
           {/* Body */}
           <div className="flex-1 overflow-y-auto thin-scroll p-4 text-xs">
-            <motion.div
-              key={panel.activeTab}
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: prefersReducedMotion ? 0 : 0.2, ease: [0.16, 1, 0.3, 1] }}
-            >
+            <div key={panel.activeTab} className="animate-fade-up">
                 {panel.activeTab === 'inDate' && (
                   <div className="space-y-3.5">
                     {alerts.missingPickup && (
@@ -293,14 +318,28 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                         <div className="flex gap-1.5">
                           <button
                             type="button"
-                            onClick={() => onQuickMakeReq(panel.entityType, panel.entityName)}
+                            onClick={() =>
+                              onQuickMakeReq(
+                                panel.entityType,
+                                panel.entityName,
+                                panel.season,
+                                panel.buyer
+                              )
+                            }
                             className="px-3 py-1 rounded-full mac-btn-primary text-[11px] font-semibold cursor-pointer"
                           >
                             Check &amp; Make Req
                           </button>
                           <button
                             type="button"
-                            onClick={() => onQuickMarkInhouse(panel.entityType, panel.entityName)}
+                            onClick={() =>
+                              onQuickMarkInhouse(
+                                panel.entityType,
+                                panel.entityName,
+                                panel.season,
+                                panel.buyer
+                              )
+                            }
                             className="px-3 py-1 rounded-full mac-btn-emerald text-[11px] font-semibold cursor-pointer"
                           >
                             Mark Inhouse
@@ -308,6 +347,74 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                         </div>
                       </div>
                     )}
+
+                    <div className="grid grid-cols-2 gap-3 pb-3 border-b border-slate-900/8">
+                      <div>
+                        <label
+                          htmlFor="rp-entityName"
+                          className="block text-[11px] font-semibold text-slate-600 mb-1"
+                        >
+                          {isMill ? 'Fabric Mill Name' : 'Supplier Name'}
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <input
+                            id="rp-entityName"
+                            type="text"
+                            value={nameDraft}
+                            onChange={(e) => setNameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (
+                                e.key === 'Enter' &&
+                                onRenameEntity &&
+                                nameDraft.trim() &&
+                                nameDraft.trim() !== panel.entityName
+                              ) {
+                                onRenameEntity(panel.entityType, panel.entityName, nameDraft.trim());
+                              }
+                            }}
+                            className="w-full rounded-xl px-2.5 py-1.5 text-xs font-semibold mac-input"
+                          />
+                          {onRenameEntity &&
+                            nameDraft.trim() &&
+                            nameDraft.trim() !== panel.entityName && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRenameEntity(panel.entityType, panel.entityName, nameDraft.trim())
+                                }
+                                className="px-2.5 py-1.5 rounded-xl mac-btn-primary text-[11px] font-semibold cursor-pointer shrink-0"
+                              >
+                                Save
+                              </button>
+                            )}
+                        </div>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="rp-itemLabel"
+                          className="block text-[11px] font-semibold text-slate-600 mb-1"
+                        >
+                          Item / Category Label
+                        </label>
+                        <input
+                          id="rp-itemLabel"
+                          type="text"
+                          value={profile.itemLabel}
+                          onChange={(e) =>
+                            onUpdateField(
+                              panel.entityType,
+                              panel.entityName,
+                              'itemLabel',
+                              e.target.value,
+                              panel.season,
+                              panel.buyer
+                            )
+                          }
+                          placeholder={isMill ? 'e.g. Denim Fabric' : 'e.g. Label / Zipper'}
+                          className="w-full rounded-xl px-2.5 py-1.5 text-xs mac-input"
+                        />
+                      </div>
+                    </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       {renderDateField('Booking Date', 'bookingDate', profile.bookingDate)}
@@ -322,6 +429,25 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                       {renderDateField('ETA', 'eta', profile.eta)}
                       {renderDateField('Inhouse Date', 'inhouseDate', profile.inhouseDate)}
                     </div>
+
+                    <label className="flex items-center gap-2 pt-1 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(profile.reqMade)}
+                        onChange={(e) =>
+                          onUpdateField(
+                            panel.entityType,
+                            panel.entityName,
+                            'reqMade',
+                            e.target.checked,
+                            panel.season,
+                            panel.buyer
+                          )
+                        }
+                        className="rounded text-[#0071e3] cursor-pointer"
+                      />
+                      <span>Store Requisition Made (Req Checked)</span>
+                    </label>
                   </div>
                 )}
 
@@ -340,7 +466,14 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                           type="text"
                           value={profile.piNo}
                           onChange={(e) =>
-                            onUpdateField(panel.entityType, panel.entityName, 'piNo', e.target.value)
+                            onUpdateField(
+                              panel.entityType,
+                              panel.entityName,
+                              'piNo',
+                              e.target.value,
+                              panel.season,
+                              panel.buyer
+                            )
                           }
                           className="w-full rounded-xl px-2.5 py-1.5 font-mono text-xs mac-input"
                         />
@@ -362,7 +495,9 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                               panel.entityType,
                               panel.entityName,
                               'piValue',
-                              parseFloat(e.target.value) || 0
+                              parseFloat(e.target.value) || 0,
+                              panel.season,
+                              panel.buyer
                             )
                           }
                           className="w-full rounded-xl px-2.5 py-1.5 font-mono text-xs mac-input tabular-nums"
@@ -383,7 +518,9 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                               panel.entityType,
                               panel.entityName,
                               'piStatus',
-                              e.target.value as PiStatus
+                              e.target.value as PiStatus,
+                              panel.season,
+                              panel.buyer
                             )
                           }
                           className="w-full rounded-xl px-2.5 py-1.5 text-xs mac-input cursor-pointer"
@@ -410,7 +547,9 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                               panel.entityType,
                               panel.entityName,
                               'paymentStatus',
-                              e.target.value as PaymentStatus
+                              e.target.value as PaymentStatus,
+                              panel.season,
+                              panel.buyer
                             )
                           }
                           className="w-full rounded-xl px-2.5 py-1.5 text-xs mac-input cursor-pointer"
@@ -437,7 +576,9 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                               panel.entityType,
                               panel.entityName,
                               'piEbsStatus',
-                              e.target.value as PiEbsStatus
+                              e.target.value as PiEbsStatus,
+                              panel.season,
+                              panel.buyer
                             )
                           }
                           className="w-full rounded-xl px-2.5 py-1.5 text-xs mac-input cursor-pointer"
@@ -465,7 +606,9 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                               panel.entityType,
                               panel.entityName,
                               'piEbsRef',
-                              e.target.value
+                              e.target.value,
+                              panel.season,
+                              panel.buyer
                             )
                           }
                           className="w-full rounded-xl px-2.5 py-1.5 font-mono text-xs mac-input"
@@ -505,7 +648,9 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                             panel.entityType,
                             panel.entityName,
                             'docsShared',
-                            e.target.value as DocsSharedStatus
+                            e.target.value as DocsSharedStatus,
+                            panel.season,
+                            panel.buyer
                           )
                         }
                         className="w-full rounded-xl px-2.5 py-1.5 text-xs mac-input cursor-pointer"
@@ -625,7 +770,7 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                     )}
                   </div>
                 )}
-            </motion.div>
+            </div>
           </div>
         </div>
       )}

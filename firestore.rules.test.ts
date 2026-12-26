@@ -44,7 +44,8 @@ function evaluateCreateWorkspace(
   ) {
     return 'PERMISSION_DENIED';
   }
-  if (!['fabric', 'trims', 'summary'].includes(String(payload.activePage))) return 'PERMISSION_DENIED';
+  if (!['fabric', 'trims', 'summary', 'testReports'].includes(String(payload.activePage)))
+    return 'PERMISSION_DENIED';
   if (typeof payload.bulkDate !== 'string' || payload.bulkDate.length > 20) return 'PERMISSION_DENIED';
   if (typeof payload.bulkPersonName !== 'string' || payload.bulkPersonName.length > 80)
     return 'PERMISSION_DENIED';
@@ -97,6 +98,10 @@ function evaluateFabricRowWrite(
     return 'PERMISSION_DENIED';
   }
   if (!['default', 'green', 'red'].includes(String(incoming.rowColor))) return 'PERMISSION_DENIED';
+  if (typeof incoming.sampling !== 'string' || incoming.sampling.length > 40)
+    return 'PERMISSION_DENIED';
+  if (typeof incoming.buyer !== 'string' || incoming.buyer.length > 80)
+    return 'PERMISSION_DENIED';
 
   if (op === 'create') {
     if (incoming.createdAt !== requestTime || incoming.updatedAt !== requestTime) {
@@ -154,6 +159,7 @@ const baseFabricPayload = {
   rowColor: 'default',
   season: 'H2 2027',
   buyer: "Levi's",
+  sampling: 'Proto',
   createdAt: SERVER_TIME,
   updatedAt: SERVER_TIME,
 };
@@ -167,6 +173,15 @@ test('Hardened rules file includes Eight Pillars primitives and all blueprint co
   assert.ok(rulesText.includes('match /fabricRows/{rowId}'));
   assert.ok(rulesText.includes('match /trimsRows/{rowId}'));
   assert.ok(rulesText.includes('match /entityProfiles/{profileId}'));
+  assert.ok(rulesText.includes('match /testReports/{reportId}'));
+  assert.ok(rulesText.includes('function isValidTestReportRow(data, workspaceId)'));
+  assert.ok(rulesText.includes('FAIL BUT REPORT NOT PUBLISHED'));
+  assert.ok(rulesText.includes('data.sampling is string && data.sampling.size() <= 40'));
+  assert.ok(rulesText.includes('data.buyer is string && data.buyer.size() <= 80'));
+  assert.ok((blueprint.entities.FabricRow.required as string[]).includes('sampling'));
+  assert.ok((blueprint.entities.TrimsRow.required as string[]).includes('sampling'));
+  assert.ok((blueprint.entities.TestReportRow.required as string[]).includes('buyer'));
+  assert.ok((blueprint.entities.TestReportRow.required as string[]).includes('sampling'));
 });
 
 test('Dirty Dozen #1-12 all return PERMISSION_DENIED while valid owner writes return ALLOW', () => {
@@ -337,4 +352,44 @@ test('Dirty Dozen #1-12 all return PERMISSION_DENIED while valid owner writes re
     ),
     'PERMISSION_DENIED'
   );
+
+  // 13. Sampling string overflow (> 40 chars)
+  assert.equal(
+    evaluateFabricRowWrite(
+      'create',
+      verifiedOwner,
+      'uid_owner',
+      'fab_1',
+      'uid_owner',
+      null,
+      { ...baseFabricPayload, sampling: 'S'.repeat(41) },
+      SERVER_TIME
+    ),
+    'PERMISSION_DENIED'
+  );
 });
+
+function evaluateGetWorkspace(
+  auth: AuthContext | null,
+  workspaceId: string,
+  existingDoc: Record<string, unknown> | null
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (!auth) return 'PERMISSION_DENIED';
+  if (!isValidId(workspaceId)) return 'PERMISSION_DENIED';
+  if (auth.uid !== workspaceId) return 'PERMISSION_DENIED';
+  if (existingDoc !== null && existingDoc.ownerId !== auth.uid) return 'PERMISSION_DENIED';
+  return 'ALLOW';
+}
+
+test('Workspace get allows first-time owner lookup when document does not exist yet and denies others', () => {
+  const owner: AuthContext = { uid: 'uid_owner', email_verified: true };
+  const attacker: AuthContext = { uid: 'uid_attacker', email_verified: true };
+
+  assert.ok(rulesText.includes('(resource == null || existing().ownerId == request.auth.uid)'));
+  assert.equal(evaluateGetWorkspace(owner, 'uid_owner', null), 'ALLOW');
+  assert.equal(evaluateGetWorkspace(owner, 'uid_owner', { ownerId: 'uid_owner' }), 'ALLOW');
+  assert.equal(evaluateGetWorkspace(attacker, 'uid_owner', null), 'PERMISSION_DENIED');
+  assert.equal(evaluateGetWorkspace(null, 'uid_owner', null), 'PERMISSION_DENIED');
+  assert.equal(evaluateGetWorkspace(owner, 'uid_owner', { ownerId: 'uid_attacker' }), 'PERMISSION_DENIED');
+});
+
