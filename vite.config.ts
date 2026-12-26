@@ -13,8 +13,17 @@ export default defineConfig(({command}) => {
       ? Number(process.env.DEFAULT_APP_PORT) || 3000
       : Number(process.env.PORT) || 3000;
 
+  const rawBase = process.env.VITE_BASE_PATH?.trim();
+  const ghRepo = process.env.GITHUB_REPOSITORY?.split('/')[1];
+  const ghBase = process.env.GITHUB_ACTIONS === 'true' && ghRepo ? `/${ghRepo}/` : './';
+  const buildBase = rawBase
+    ? rawBase.endsWith('/')
+      ? rawBase
+      : `${rawBase}/`
+    : ghBase;
+
   return {
-    base: command === 'build' ? './' : '/',
+    base: command === 'build' ? buildBase : '/',
     plugins: [
       react(),
       tailwindcss(),
