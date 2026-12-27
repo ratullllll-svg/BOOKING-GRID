@@ -19,6 +19,7 @@ import {
   makeEntityKey,
   mapImportedFabricRows,
   mapImportedTrimsRows,
+  normalizeIsoDateInput,
   parseEntityKey,
   pruneSelectedIds,
   removeIdsFromRows,
@@ -521,6 +522,38 @@ test('Separated Summary edits and Fabric sync stay scoped per Season & Buyer sli
   assert.equal(renamed.supplierProfiles["YKK::S3 2027::Levi's"], undefined);
   assert.equal(renamed.supplierProfiles["YKK ASIA::S3 2027::Levi's"]?.piNo, 'YKK-LEVIS-S3-99');
 });
+
+test('normalizeIsoDateInput parses ISO, slashes, DD/MM/YYYY, DD-Mon-YY, Excel serials, and rejects empties', () => {
+  assert.equal(normalizeIsoDateInput('2026-12-06'), '2026-12-06');
+  assert.equal(normalizeIsoDateInput('2026/12/6'), '2026-12-06');
+  assert.equal(normalizeIsoDateInput('06/12/2026'), '2026-12-06');
+  assert.equal(normalizeIsoDateInput('6-Dec-26'), '2026-12-06');
+  assert.equal(normalizeIsoDateInput(46362), '2026-12-06');
+  assert.equal(normalizeIsoDateInput('46362'), '2026-12-06');
+  assert.equal(normalizeIsoDateInput(''), '');
+  assert.equal(normalizeIsoDateInput('—'), '');
+  assert.equal(normalizeIsoDateInput('N/A'), '');
+});
+
+test('collectAllAlerts detects slice-scoped alerts with explicit season and buyer', () => {
+  const { trimsRows, fabricRows, supplierProfiles, millProfiles } = buildDemoData();
+  const scopedSuppliers = {
+    ...supplierProfiles,
+    "YKK::S3 2027::Levi's": {
+      ...supplierProfiles.YKK,
+      estReadyDate: '2026-12-01',
+      pickupDate: '',
+      inhouseDate: '',
+    },
+  };
+  const alerts = collectAllAlerts(trimsRows, fabricRows, scopedSuppliers, millProfiles, REF_DATE);
+  const ykkLevisAlert = alerts.find(
+    (a) => a.entityName === 'YKK' && a.season === 'S3 2027' && a.buyer === "Levi's"
+  );
+  assert.ok(ykkLevisAlert);
+  assert.equal(ykkLevisAlert.type, 'pickup');
+});
+
 
 
 

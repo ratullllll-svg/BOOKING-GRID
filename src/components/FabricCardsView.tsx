@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
+import { REF_DATE } from '../data/demoData';
 import type {
   EntityProfile,
+  EntityType,
   FabricRow,
+  PaymentStatus,
+  PiStatus,
   ReceivingQuality,
   RightPanelTab,
 } from '../types';
@@ -11,6 +15,8 @@ import { CardLoadMoreFooter } from './CardLoadMoreFooter';
 import { TrackerCard, type TrackerMetaSegment, type TrackerStageItem } from './TrackerCard';
 
 const INITIAL_BATCH = 24;
+const PI_STATUS_OPTIONS: PiStatus[] = ['Pending', 'Received', 'Checked', 'Revised', 'Approved'];
+const PAYMENT_OPTIONS: PaymentStatus[] = ['LC Shared', 'RTGS Shared', 'TT Shared', 'Pending'];
 
 const QUALITY_OPTIONS: ReceivingQuality[] = [
   'Pass / OK',
@@ -31,7 +37,17 @@ interface FabricCardsViewProps {
   onUpdateCell: <K extends keyof FabricRow>(rowId: string, field: K, value: FabricRow[K]) => void;
   onCycleFlag: (rowId: string) => void;
   onDeleteRow: (rowId: string) => void;
-  onOpenRightPanel: (millName: string, tab: RightPanelTab) => void;
+  onOpenRightPanel: (
+    millName: string,
+    tab: RightPanelTab,
+    season?: string,
+    buyer?: string
+  ) => void;
+  onUpdateEntityProfileFields: (
+    targets: Array<{ entityType: EntityType; name: string; season?: string; buyer?: string }>,
+    patch: Partial<EntityProfile>,
+    toastLabel?: string
+  ) => void;
 }
 
 const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
@@ -46,6 +62,7 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
   onCycleFlag,
   onDeleteRow,
   onOpenRightPanel,
+  onUpdateEntityProfileFields,
 }) => {
   const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH);
 
@@ -58,14 +75,25 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
     [rows, visibleCount]
   );
 
-  const alertsByMill = useMemo(() => {
+  const alertsBySlice = useMemo(() => {
     const map = new Map<string, ReturnType<typeof getEntityAlerts>>();
     for (let i = 0; i < visibleRows.length; i += 1) {
-      const millName = (visibleRows[i].mill || 'Unassigned Mill').trim();
-      if (!map.has(millName)) {
+      const row = visibleRows[i];
+      const millName = (row.mill || 'Unassigned Mill').trim();
+      const cacheKey = `${millName}::${row.season || ''}::${row.buyer || ''}`;
+      if (!map.has(cacheKey)) {
         map.set(
-          millName,
-          getEntityAlerts('mill', millName, supplierProfiles, millProfiles, allRows)
+          cacheKey,
+          getEntityAlerts(
+            'mill',
+            millName,
+            supplierProfiles,
+            millProfiles,
+            allRows,
+            REF_DATE,
+            row.season,
+            row.buyer
+          )
         );
       }
     }
@@ -90,9 +118,23 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
         {visibleRows.map((r) => {
           const millName = (r.mill || 'Unassigned Mill').trim();
+          const sliceKey = `${millName}::${r.season || ''}::${r.buyer || ''}`;
           const alerts =
-            alertsByMill.get(millName) ||
-            getEntityAlerts('mill', millName, supplierProfiles, millProfiles, allRows);
+            alertsBySlice.get(sliceKey) ||
+            getEntityAlerts(
+              'mill',
+              millName,
+              supplierProfiles,
+              millProfiles,
+              allRows,
+              REF_DATE,
+              r.season,
+              r.buyer
+            );
+          const prof = alerts.profile;
+          const sliceTarget = [
+            { entityType: 'mill' as const, name: millName, season: r.season, buyer: r.buyer },
+          ];
           const isBooked = Boolean(r.bookingQty > 0 || r.materialCode || r.pc5);
           const isReady = Boolean(r.readyDate);
           const isInhouse = Boolean(r.inhouseDate);
@@ -129,17 +171,13 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
               id: 'booked',
               label: 'Booked',
               done: isBooked,
+              onToggle: () => onUpdateCell(r.id, 'bookingQty', r.bookingQty > 0 ? 0 : 100),
             },
             {
               id: 'ready',
               label: 'Ready Date',
               done: isReady,
-              onToggle: () =>
-                onUpdateCell(
-                  r.id,
-                  'readyDate',
-                  isReady ? '' : new Date().toISOString().split('T')[0]
-                ),
+              onToggle: () => onUpdateCell(r.id, 'readyDate', isReady ? '' : REF_DATE),
             },
             {
               id: 'inhouse',
@@ -187,9 +225,9 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
                 }
               }}
               quickUploadTitle={`${millName} Docs & Files`}
-              onQuickUpload={() => onOpenRightPanel(millName, 'docs')}
+              onQuickUpload={() => onOpenRightPanel(millName, 'docs', r.season, r.buyer)}
               editTitle={`Edit ${millName} PI, In Date & Details`}
-              onEdit={() => onOpenRightPanel(millName, 'inDate')}
+              onEdit={() => onOpenRightPanel(millName, 'inDate', r.season, r.buyer)}
               stages={stages}
               detailsContent={
                 <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
@@ -235,7 +273,7 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
                       type="text"
                       value={r.buyer}
                       onChange={(e) => onUpdateCell(r.id, 'buyer', e.target.value)}
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-slate-900"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
@@ -244,25 +282,93 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
                       type="text"
                       value={r.season}
                       onChange={(e) => onUpdateCell(r.id, 'season', e.target.value)}
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">Sampling</span>
+                    <input
+                      type="text"
+                      value={r.sampling}
+                      onChange={(e) => onUpdateCell(r.id, 'sampling', e.target.value)}
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">Booking Qty</span>
+                    <input
+                      type="number"
+                      step="any"
+                      value={r.bookingQty}
+                      onChange={(e) =>
+                        onUpdateCell(r.id, 'bookingQty', Number(e.target.value) || 0)
+                      }
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
                     <span className="text-slate-500 font-medium">Ready Date</span>
                     <input
                       type="date"
-                      value={r.readyDate}
+                      value={r.readyDate || ''}
                       onChange={(e) => onUpdateCell(r.id, 'readyDate', e.target.value)}
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
                     <span className="text-slate-500 font-medium">Inhouse Date</span>
                     <input
                       type="date"
-                      value={r.inhouseDate}
+                      value={r.inhouseDate || ''}
                       onChange={(e) => onUpdateCell(r.id, 'inhouseDate', e.target.value)}
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">PI Status</span>
+                    <select
+                      value={prof.piStatus}
+                      onChange={(e) =>
+                        onUpdateEntityProfileFields(sliceTarget, {
+                          piStatus: e.target.value as PiStatus,
+                        })
+                      }
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
+                    >
+                      {PI_STATUS_OPTIONS.map((o) => (
+                        <option key={o} value={o}>
+                          {o}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">Payment Status</span>
+                    <select
+                      value={prof.paymentStatus}
+                      onChange={(e) =>
+                        onUpdateEntityProfileFields(sliceTarget, {
+                          paymentStatus: e.target.value as PaymentStatus,
+                        })
+                      }
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
+                    >
+                      {PAYMENT_OPTIONS.map((o) => (
+                        <option key={o} value={o}>
+                          {o}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">ETA</span>
+                    <input
+                      type="date"
+                      value={prof.eta || ''}
+                      onChange={(e) =>
+                        onUpdateEntityProfileFields(sliceTarget, { eta: e.target.value })
+                      }
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
@@ -272,7 +378,7 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
                       onChange={(e) =>
                         onUpdateCell(r.id, 'receivingQuality', e.target.value as ReceivingQuality)
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 font-semibold cursor-pointer focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 font-semibold cursor-pointer focus:outline-none focus:border-slate-900"
                     >
                       {QUALITY_OPTIONS.map((q) => (
                         <option key={q} value={q}>
@@ -288,7 +394,7 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
                       value={r.receivedBy}
                       onChange={(e) => onUpdateCell(r.id, 'receivedBy', e.target.value)}
                       placeholder="Receiver..."
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-900"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
@@ -304,14 +410,31 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
                           e.target.value === '' ? '' : Number(e.target.value)
                         )
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
                     />
                   </label>
-                  <div className="flex items-end gap-1.5">
+                  <label className="flex flex-col gap-0.5 col-span-2">
+                    <span className="text-slate-500 font-medium">Update Remark</span>
+                    <input
+                      type="text"
+                      value={r.update}
+                      onChange={(e) => onUpdateCell(r.id, 'update', e.target.value)}
+                      placeholder="Mill status or notes..."
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
+                  <div className="col-span-2 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenRightPanel(millName, 'pi', r.season, r.buyer)}
+                      className="h-[32px] px-2.5 rounded-lg bg-white border border-slate-200 text-[#005bb5] font-semibold hover:bg-blue-50 cursor-pointer whitespace-nowrap"
+                    >
+                      PI &amp; Docs
+                    </button>
                     <button
                       type="button"
                       onClick={() => onCycleFlag(r.id)}
-                      className="h-[28px] flex-1 px-2 rounded-lg bg-white border border-slate-200 text-slate-700 font-semibold hover:bg-slate-100 cursor-pointer"
+                      className="h-[32px] flex-1 px-2 rounded-lg bg-white border border-slate-200 text-slate-700 font-semibold hover:bg-slate-100 cursor-pointer"
                     >
                       Flag: {r.rowColor === 'green' ? 'Green' : r.rowColor === 'red' ? 'Red' : 'Default'}
                     </button>
@@ -320,7 +443,7 @@ const FabricCardsViewComponent: React.FC<FabricCardsViewProps> = ({
                       onClick={() => onDeleteRow(r.id)}
                       aria-label={`Delete fabric ${primaryTitle}`}
                       title="Delete row"
-                      className="h-[28px] w-[28px] rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 inline-flex items-center justify-center cursor-pointer shrink-0"
+                      className="h-[32px] w-[32px] rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 inline-flex items-center justify-center cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

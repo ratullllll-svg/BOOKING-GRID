@@ -6,7 +6,7 @@ import type {
   TestReportRow,
   TestResultOption,
 } from '../types';
-import { genId } from './merchLogic';
+import { genId, normalizeIsoDateInput } from './merchLogic';
 
 export const TEST_REPORT_ACCOUNTS: TestReportAccount[] = ["Levi's", 'Orbico', 'Liverpool'];
 
@@ -98,7 +98,9 @@ export function applyTestReportCellUpdate<K extends keyof TestReportRow>(
   value: TestReportRow[K],
   todayIso: string = getTodayIsoDate()
 ): TestReportRow {
-  const updated: TestReportRow = { ...row, [field]: value };
+  const normalizedValue =
+    field === 'garmentReportDate' ? (normalizeIsoDateInput(value) as TestReportRow[K]) : value;
+  const updated: TestReportRow = { ...row, [field]: normalizedValue };
 
   // Required behavior: whenever Garment Test Result is input/selected,
   // auto-populate Garment Report Date with the same day's date.
@@ -453,7 +455,7 @@ export function extractTestReportsFromSheets(
         garmentPackage: cGarmentPkg ? normalizePackageOption(rawRow[cGarmentPkg]) : '',
         garmentReportNo: cGarmentReportNo ? clean(rawRow[cGarmentReportNo]) : '',
         garmentTestResult,
-        garmentReportDate: cGarmentDate ? clean(rawRow[cGarmentDate]) : '',
+        garmentReportDate: cGarmentDate ? normalizeIsoDateInput(rawRow[cGarmentDate]) : '',
         garmentReportRemarks: cGarmentRemarks ? clean(rawRow[cGarmentRemarks]) : '',
         fabricPackage: cFabricPkg ? normalizePackageOption(rawRow[cFabricPkg]) : '',
         fabricTestNo: cFabricTestNo ? clean(rawRow[cFabricTestNo]) : '',

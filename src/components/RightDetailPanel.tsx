@@ -45,17 +45,23 @@ interface RightDetailPanelProps {
     entityType: EntityType,
     entityName: string,
     fieldName: 'ttFileName' | 'packingListName',
-    file: File
+    file: File,
+    season?: string,
+    buyer?: string
   ) => void;
   onRemoveAttachment: (
     entityType: EntityType,
     entityName: string,
-    fieldName: 'ttFileName' | 'packingListName'
+    fieldName: 'ttFileName' | 'packingListName',
+    season?: string,
+    buyer?: string
   ) => void;
   onPreviewAttachment: (
     entityType: EntityType,
     entityName: string,
-    fieldName: 'ttFileName' | 'packingListName'
+    fieldName: 'ttFileName' | 'packingListName',
+    season?: string,
+    buyer?: string
   ) => void;
   onUploadPiFile: (file: File) => void;
   onLoadSamplePi: () => void;
@@ -135,7 +141,7 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
             panel.buyer
           )
         }
-        className={`w-full rounded-xl px-2.5 py-1.5 font-mono text-xs ${
+        className={`w-full min-h-[34px] rounded-xl px-2.5 py-1.5 font-mono text-xs ${
           highlightWarn
             ? 'border border-orange-400 ring-2 ring-orange-300/60 bg-orange-50/70 focus:outline-none'
             : 'mac-input'
@@ -159,7 +165,16 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) onUploadAttachment(panel.entityType, panel.entityName, fieldName, f);
+          if (f) {
+            onUploadAttachment(
+              panel.entityType,
+              panel.entityName,
+              fieldName,
+              f,
+              panel.season,
+              panel.buyer
+            );
+          }
           e.target.value = '';
         }}
       />
@@ -167,7 +182,15 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
         <div className="flex items-center justify-between gap-2 p-2.5 rounded-2xl border border-slate-900/10 bg-white/85 shadow-xs">
           <button
             type="button"
-            onClick={() => onPreviewAttachment(panel.entityType, panel.entityName, fieldName)}
+            onClick={() =>
+              onPreviewAttachment(
+                panel.entityType,
+                panel.entityName,
+                fieldName,
+                panel.season,
+                panel.buyer
+              )
+            }
             className="flex items-center gap-1.5 text-xs font-mono font-semibold text-[#0071e3] hover:underline truncate cursor-pointer"
           >
             <Paperclip className="w-3.5 h-3.5 shrink-0" />
@@ -184,7 +207,15 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
             <button
               type="button"
               aria-label={`Remove ${fileName}`}
-              onClick={() => onRemoveAttachment(panel.entityType, panel.entityName, fieldName)}
+              onClick={() =>
+                onRemoveAttachment(
+                  panel.entityType,
+                  panel.entityName,
+                  fieldName,
+                  panel.season,
+                  panel.buyer
+                )
+              }
               className="p-1.5 rounded-full text-rose-600 hover:bg-rose-50 cursor-pointer transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -205,19 +236,31 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
   );
 
   return (
-    <aside
-      aria-label="Supplier and Mill Detail Panel"
-      style={{
-        width: isOpen ? 426 : 0,
-        opacity: isOpen ? 1 : 0,
-        marginLeft: isOpen ? 0 : -10,
-      }}
-      className={`flex flex-col z-20 shrink-0 overflow-hidden transition-[width,opacity,margin] duration-[340ms] ease-[cubic-bezier(0.22,1.14,0.36,1)] ${
-        isOpen ? 'liquid-glass-modal rounded-[20px]' : 'pointer-events-none border-0 shadow-none'
-      }`}
+    <div
+      className={
+        isOpen
+          ? 'fixed inset-0 z-40 flex justify-end p-2 lg:static lg:inset-auto lg:p-0 lg:z-20 lg:h-full shrink-0'
+          : 'hidden lg:flex lg:w-0 lg:opacity-0 lg:-ml-2.5 lg:pointer-events-none shrink-0 overflow-hidden'
+      }
     >
-      {isOpen && profile && alerts && (
-        <div className="drawer-spring-enter w-[426px] h-full flex flex-col">
+      {isOpen && (
+        <button
+          type="button"
+          aria-label="Close detail panel backdrop"
+          onClick={onClose}
+          className="fixed inset-0 bg-slate-900/35 lg:hidden cursor-pointer"
+        />
+      )}
+      <aside
+        aria-label="Supplier and Mill Detail Panel"
+        className={`relative z-10 flex flex-col shrink-0 overflow-hidden h-full transition-[width,opacity] duration-[340ms] ease-[cubic-bezier(0.22,1.14,0.36,1)] ${
+          isOpen
+            ? 'w-full max-w-[426px] lg:w-[426px] opacity-100 liquid-glass-modal rounded-[20px]'
+            : 'w-0 opacity-0 pointer-events-none border-0 shadow-none'
+        }`}
+      >
+        {isOpen && profile && alerts && (
+          <div className="drawer-spring-enter w-full lg:w-[426px] h-full flex flex-col">
           {/* Header */}
           <div className="px-4 py-3 border-b border-slate-900/8 flex items-center justify-between bg-white/45 shrink-0">
             <div className="min-w-0">
@@ -348,7 +391,7 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-3 pb-3 border-b border-slate-900/8">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-3 border-b border-slate-900/8">
                       <div>
                         <label
                           htmlFor="rp-entityName"
@@ -372,7 +415,7 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                                 onRenameEntity(panel.entityType, panel.entityName, nameDraft.trim());
                               }
                             }}
-                            className="w-full rounded-xl px-2.5 py-1.5 text-xs font-semibold mac-input"
+                            className="w-full min-h-[34px] rounded-xl px-2.5 py-1.5 text-xs font-semibold mac-input"
                           />
                           {onRenameEntity &&
                             nameDraft.trim() &&
@@ -382,7 +425,7 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                                 onClick={() =>
                                   onRenameEntity(panel.entityType, panel.entityName, nameDraft.trim())
                                 }
-                                className="px-2.5 py-1.5 rounded-xl mac-btn-primary text-[11px] font-semibold cursor-pointer shrink-0"
+                                className="min-h-[34px] px-2.5 py-1.5 rounded-xl mac-btn-primary text-[11px] font-semibold cursor-pointer shrink-0"
                               >
                                 Save
                               </button>
@@ -411,12 +454,12 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
                             )
                           }
                           placeholder={isMill ? 'e.g. Denim Fabric' : 'e.g. Label / Zipper'}
-                          className="w-full rounded-xl px-2.5 py-1.5 text-xs mac-input"
+                          className="w-full min-h-[34px] rounded-xl px-2.5 py-1.5 text-xs mac-input"
                         />
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {renderDateField('Booking Date', 'bookingDate', profile.bookingDate)}
                       {renderDateField('Estimated Ready Date', 'estReadyDate', profile.estReadyDate)}
                       {renderDateField('Actual Ready Date', 'actReadyDate', profile.actReadyDate)}
@@ -773,7 +816,8 @@ export const RightDetailPanel: React.FC<RightDetailPanelProps> = ({
             </div>
           </div>
         </div>
-      )}
-    </aside>
+        )}
+      </aside>
+    </div>
   );
 };

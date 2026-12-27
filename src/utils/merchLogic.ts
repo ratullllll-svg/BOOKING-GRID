@@ -19,9 +19,111 @@ export function genId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+const MONTH_MAP: Record<string, string> = {
+  jan: '01',
+  january: '01',
+  feb: '02',
+  february: '02',
+  mar: '03',
+  march: '03',
+  apr: '04',
+  april: '04',
+  may: '05',
+  jun: '06',
+  june: '06',
+  jul: '07',
+  july: '07',
+  aug: '08',
+  august: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  oct: '10',
+  october: '10',
+  nov: '11',
+  november: '11',
+  dec: '12',
+  december: '12',
+};
+
+function toTwoDigitYear(yy: number): number {
+  return yy < 70 ? 2000 + yy : 1900 + yy;
+}
+
+function buildValidIso(y: number, m: number, d: number): string {
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return '';
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return '';
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+export function normalizeIsoDateInput(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    return buildValidIso(raw.getFullYear(), raw.getMonth() + 1, raw.getDate());
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 20000 && raw <= 80000) {
+    const excelEpochMs = Date.UTC(1899, 11, 30);
+    const dt = new Date(excelEpochMs + Math.round(raw) * 86400000);
+    return buildValidIso(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+  }
+  const s = String(raw).trim();
+  if (!s || s === '-' || s === '—' || /^n\/?a$/i.test(s)) return '';
+
+  // Excel serial stored as numeric string (e.g. "46362")
+  if (/^\d{5}$/.test(s)) {
+    const num = Number(s);
+    if (num >= 20000 && num <= 80000) {
+      const excelEpochMs = Date.UTC(1899, 11, 30);
+      const dt = new Date(excelEpochMs + num * 86400000);
+      return buildValidIso(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+    }
+  }
+
+  // ISO YYYY-MM-DD or YYYY/MM/DD or full ISO timestamp
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/);
+  if (isoMatch) {
+    return buildValidIso(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]));
+  }
+
+  // DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY (or MM/DD/YYYY when second group > 12)
+  const dmyMatch = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  if (dmyMatch) {
+    const p1 = Number(dmyMatch[1]);
+    const p2 = Number(dmyMatch[2]);
+    const rawYear = Number(dmyMatch[3]);
+    const year = dmyMatch[3].length === 2 ? toTwoDigitYear(rawYear) : rawYear;
+    if (p2 > 12 && p1 <= 12) {
+      return buildValidIso(year, p1, p2);
+    }
+    return buildValidIso(year, p2, p1);
+  }
+
+  // D-Mon-YY / DD-Mon-YYYY / D Mon YYYY
+  const textMatch = s.match(/^(\d{1,2})[\s-]+([A-Za-z]+)[\s,-]+(\d{2,4})$/);
+  if (textMatch) {
+    const monthStr = MONTH_MAP[textMatch[2].toLowerCase()];
+    if (monthStr) {
+      const rawYear = Number(textMatch[3]);
+      const year = textMatch[3].length === 2 ? toTwoDigitYear(rawYear) : rawYear;
+      return buildValidIso(year, Number(monthStr), Number(textMatch[1]));
+    }
+  }
+
+  // Fallback for valid JS date strings like "Dec 6, 2026"
+  if (/[A-Za-z]{3}/.test(s)) {
+    const parsed = new Date(s);
+    if (!Number.isNaN(parsed.getTime())) {
+      return buildValidIso(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
+    }
+  }
+
+  return '';
+}
+
 export function fmtShortDate(iso: string): string {
   if (!iso) return '—';
-  const parts = String(iso).split('-');
+  const normalized = normalizeIsoDateInput(iso) || iso;
+  const parts = String(normalized).split('-');
   if (parts.length !== 3) return iso;
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const monthLabel = months[parseInt(parts[1], 10) - 1] || parts[1];
@@ -146,59 +248,111 @@ export function collectAllAlerts(
 ): AlertItem[] {
   const alerts: AlertItem[] = [];
 
-  const suppliers = Array.from(
-    new Set(trimsRows.map((r) => (r.supplier || '').trim()).filter(Boolean))
-  ).sort();
-
-  for (const s of suppliers) {
-    const a = getEntityAlerts('supplier', s, supplierProfiles, millProfiles, fabricRows, refDate);
-    if (a.missingPickup) {
+  const pushEntityAlerts = (
+    entityType: EntityType,
+    name: string,
+    status: EntityAlertStatus,
+    season?: string,
+    buyer?: string
+  ) => {
+    const scopeId = season && buyer ? `${entityType}-${name}-${season}-${buyer}` : `${entityType}-${name}`;
+    if (status.missingPickup) {
       alerts.push({
-        id: `pickup-supplier-${s}`,
+        id: `pickup-${scopeId}`,
         type: 'pickup',
-        entityType: 'supplier',
-        entityName: s,
-        date: a.profile.estReadyDate,
-        label: `Est. Ready (${fmtShortDate(a.profile.estReadyDate)}) passed — Pick Up Date missing`,
+        entityType,
+        entityName: name,
+        ...(season && buyer ? { season, buyer } : {}),
+        date: status.profile.estReadyDate,
+        label: `Est. Ready (${fmtShortDate(status.profile.estReadyDate)}) passed — Pick Up Date missing`,
       });
     }
-    if (a.etaArrived) {
+    if (status.etaArrived) {
       alerts.push({
-        id: `eta-supplier-${s}`,
+        id: `eta-${scopeId}`,
         type: 'eta',
-        entityType: 'supplier',
-        entityName: s,
-        date: a.profile.eta,
-        label: `ETA (${fmtShortDate(a.profile.eta)}) arrived — Check Inbound & Make Req`,
+        entityType,
+        entityName: name,
+        ...(season && buyer ? { season, buyer } : {}),
+        date: status.profile.eta,
+        label: `ETA (${fmtShortDate(status.profile.eta)}) arrived — Check Inbound & Make Req`,
       });
+    }
+  };
+
+  const supplierSlices = new Map<string, Set<string>>();
+  for (const r of trimsRows) {
+    const s = (r.supplier || '').trim();
+    if (!s) continue;
+    const season = (r.season || '').trim() || 'Unassigned Season';
+    const buyer = (r.buyer || '').trim() || 'Unassigned Buyer';
+    let set = supplierSlices.get(s);
+    if (!set) {
+      set = new Set<string>();
+      supplierSlices.set(s, set);
+    }
+    set.add(`${season}::${buyer}`);
+  }
+
+  for (const s of Array.from(supplierSlices.keys()).sort()) {
+    const slices = Array.from(supplierSlices.get(s) || []);
+    const sliceOverrides = slices.filter((sb) => Boolean(supplierProfiles[`${s}::${sb}`]));
+    if (sliceOverrides.length === 0) {
+      const a = getEntityAlerts('supplier', s, supplierProfiles, millProfiles, fabricRows, refDate);
+      pushEntityAlerts('supplier', s, a);
+    } else {
+      for (const sb of slices) {
+        const [season, buyer] = sb.split('::');
+        const a = getEntityAlerts(
+          'supplier',
+          s,
+          supplierProfiles,
+          millProfiles,
+          fabricRows,
+          refDate,
+          season,
+          buyer
+        );
+        pushEntityAlerts('supplier', s, a, season, buyer);
+      }
     }
   }
 
-  const mills = Array.from(
-    new Set(fabricRows.map((r) => (r.mill || '').trim()).filter(Boolean))
-  ).sort();
-
-  for (const m of mills) {
-    const a = getEntityAlerts('mill', m, supplierProfiles, millProfiles, fabricRows, refDate);
-    if (a.missingPickup) {
-      alerts.push({
-        id: `pickup-mill-${m}`,
-        type: 'pickup',
-        entityType: 'mill',
-        entityName: m,
-        date: a.profile.estReadyDate,
-        label: `Est. Ready (${fmtShortDate(a.profile.estReadyDate)}) passed — Pick Up Date missing`,
-      });
+  const millSlices = new Map<string, Set<string>>();
+  for (const r of fabricRows) {
+    const m = (r.mill || '').trim();
+    if (!m) continue;
+    const season = (r.season || '').trim() || 'Unassigned Season';
+    const buyer = (r.buyer || '').trim() || 'Unassigned Buyer';
+    let set = millSlices.get(m);
+    if (!set) {
+      set = new Set<string>();
+      millSlices.set(m, set);
     }
-    if (a.etaArrived) {
-      alerts.push({
-        id: `eta-mill-${m}`,
-        type: 'eta',
-        entityType: 'mill',
-        entityName: m,
-        date: a.profile.eta,
-        label: `ETA (${fmtShortDate(a.profile.eta)}) arrived — Check Inbound & Make Req`,
-      });
+    set.add(`${season}::${buyer}`);
+  }
+
+  for (const m of Array.from(millSlices.keys()).sort()) {
+    const slices = Array.from(millSlices.get(m) || []);
+    const sliceOverrides = slices.filter((sb) => Boolean(millProfiles[`${m}::${sb}`]));
+    if (sliceOverrides.length === 0) {
+      const a = getEntityAlerts('mill', m, supplierProfiles, millProfiles, fabricRows, refDate);
+      pushEntityAlerts('mill', m, a);
+    } else {
+      for (const sb of slices) {
+        const [season, buyer] = sb.split('::');
+        const a = getEntityAlerts(
+          'mill',
+          m,
+          supplierProfiles,
+          millProfiles,
+          fabricRows,
+          refDate,
+          season,
+          buyer
+        );
+        pushEntityAlerts('mill', m, a, season, buyer);
+      }
     }
   }
 
@@ -690,7 +844,6 @@ export function buildSummaryEntities(
     );
     const st = a.millStats!;
     const samplings = uniqueSorted(rows.map((r) => r.sampling || '')).sort(compareSampling);
-    const sliceProfile = millProfiles[makeSliceProfileKey(name, season, buyer)];
     let statusText = a.isInhouse
       ? 'Inhouse'
       : a.profile.eta
@@ -700,7 +853,7 @@ export function buildSummaryEntities(
       statusText = `Partial (${st.inhouseRows}/${st.totalRows} Inhouse)`;
     }
     const effectiveInhouseDate =
-      sliceProfile?.inhouseDate || (st.allInhouse ? st.latestInhouse : '');
+      a.profile.inhouseDate || (st.allInhouse ? st.latestInhouse : '');
     const sliceReadyDates = uniqueSorted(rows.map((r) => r.readyDate || ''));
     const sliceActReady = a.profile.actReadyDate || sliceReadyDates[0] || '';
     const unit = rows[0]?.unitsToBook || 'YDS';
@@ -1141,9 +1294,12 @@ export function mapImportedFabricRows(
       (cSampling ? cleanStr(r[cSampling]) : '') ||
       'Proto';
 
+    const rawReady = cReady ? normalizeIsoDateInput(r[cReady]) : '';
+    const rawInhouse = cInh ? normalizeIsoDateInput(r[cInh]) : '';
+
     return {
       id: genId('f'),
-      rowColor: cInh && cleanStr(r[cInh]) ? 'green' : 'default',
+      rowColor: rawInhouse ? 'green' : 'default',
       season,
       buyer,
       sampling,
@@ -1157,8 +1313,8 @@ export function mapImportedFabricRows(
       unitsToBook,
       bookingQty,
       update: cUpd ? cleanStr(r[cUpd]) : '',
-      readyDate: cReady ? cleanStr(r[cReady]) : '',
-      inhouseDate: cInh ? cleanStr(r[cInh]) : '',
+      readyDate: rawReady,
+      inhouseDate: rawInhouse,
       receivedBy: cRecBy ? cleanStr(r[cRecBy]) : '',
       receivingQty:
         cRecQty && cleanStr(r[cRecQty]) !== ''
@@ -1251,7 +1407,7 @@ export function mapImportedTrimsRows(
       estBookingQty: cEst ? parseFloat(String(r[cEst]).replace(/[^0-9.-]/g, '')) || 0 : 0,
       actBookingQty: cAct ? parseFloat(String(r[cAct]).replace(/[^0-9.-]/g, '')) || 0 : 0,
       storeComments: cCom ? cleanStr(r[cCom]) : '',
-      bookingDate: cDate && cleanStr(r[cDate]) ? cleanStr(r[cDate]) : REF_DATE,
+      bookingDate: (cDate ? normalizeIsoDateInput(r[cDate]) : '') || REF_DATE,
     };
   });
 }

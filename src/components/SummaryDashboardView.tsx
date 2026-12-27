@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckSquare,
   Download,
@@ -112,12 +112,28 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
 }) => {
   const [batchItem, setBatchItem] = useState('');
   const [batchPiNo, setBatchPiNo] = useState('');
+  const [batchBookingDate, setBatchBookingDate] = useState('');
+  const [batchEstReadyDate, setBatchEstReadyDate] = useState('');
   const [batchReadyDate, setBatchReadyDate] = useState('');
   const [batchEta, setBatchEta] = useState('');
   const [batchInhouseDate, setBatchInhouseDate] = useState('');
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [displayMode, setDisplayMode] = useState<'cards' | 'table'>('cards');
   const [bulkSummaryAction, setBulkSummaryAction] = useState('inhouse');
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+
+  useEffect(() => {
+    if (selectedKeys.length === 0) {
+      setBatchItem('');
+      setBatchPiNo('');
+      setBatchBookingDate('');
+      setBatchEstReadyDate('');
+      setBatchReadyDate('');
+      setBatchEta('');
+      setBatchInhouseDate('');
+      setBulkEditOpen(false);
+    }
+  }, [selectedKeys.length]);
 
   const isSeparated = viewMode !== 'combined';
 
@@ -270,7 +286,7 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
     },
   ];
 
-  const colSpanCount = isSeparated ? 14 : 13;
+  const colSpanCount = isSeparated ? 15 : 14;
 
   const renderEntityRow = (e: SummaryEntity) => {
     const isSelected = selectedSet.has(e.key);
@@ -384,25 +400,57 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
         <td className="p-0">
           <input
             type="date"
-            aria-label={`Ready date for ${e.name} ${e.season} ${e.buyer}`}
-            value={e.actReadyDate || e.estReadyDate || ''}
+            aria-label={`Booking date for ${e.name} ${e.season} ${e.buyer}`}
+            value={e.bookingDate || ''}
             onChange={(ev) =>
               onUpdateProfileFieldsForTargets(targets, {
-                actReadyDate: ev.target.value,
+                bookingDate: ev.target.value,
               })
             }
-            className="w-[102px] h-full px-1 py-1 bg-transparent font-mono text-[11px] tabular-nums focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-[126px] h-full px-1 py-1 bg-transparent font-mono text-[11px] tabular-nums focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
+        </td>
+        <td className="py-1 px-1">
+          <div className="space-y-0.5 w-[132px]">
+            <label className="flex items-center gap-1 text-[10px] text-slate-500">
+              <span className="w-[22px] font-semibold shrink-0">Est</span>
+              <input
+                type="date"
+                aria-label={`Est ready date for ${e.name} ${e.season} ${e.buyer}`}
+                value={e.estReadyDate || ''}
+                onChange={(ev) =>
+                  onUpdateProfileFieldsForTargets(targets, {
+                    estReadyDate: ev.target.value,
+                  })
+                }
+                className="flex-1 min-w-0 px-1 py-0.5 rounded bg-white/70 border border-slate-900/10 font-mono text-[11px] tabular-nums focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </label>
+            <label className="flex items-center gap-1 text-[10px] text-slate-500">
+              <span className="w-[22px] font-semibold shrink-0">Act</span>
+              <input
+                type="date"
+                aria-label={`Act ready date for ${e.name} ${e.season} ${e.buyer}`}
+                value={e.actReadyDate || ''}
+                onChange={(ev) =>
+                  onUpdateProfileFieldsForTargets(targets, {
+                    actReadyDate: ev.target.value,
+                  })
+                }
+                className="flex-1 min-w-0 px-1 py-0.5 rounded bg-white/70 border border-slate-900/10 font-mono text-[11px] tabular-nums focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </label>
+          </div>
         </td>
         <td className="p-0">
           <input
             type="date"
             aria-label={`ETA for ${e.name} ${e.season} ${e.buyer}`}
-            value={e.eta}
+            value={e.eta || ''}
             onChange={(ev) =>
               onUpdateProfileFieldsForTargets(targets, { eta: ev.target.value })
             }
-            className="w-[102px] h-full px-1 py-1 bg-transparent font-mono text-[11px] tabular-nums focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-[126px] h-full px-1 py-1 bg-transparent font-mono text-[11px] tabular-nums focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </td>
         <td className="py-1 px-1.5">
@@ -736,7 +784,7 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
       )}
 
       {/* Single-Line Inline KPI Status & Quick Select Strip */}
-      <div className="bg-slate-50/85 border-b border-slate-200/80 px-2.5 h-[30px] flex items-center justify-between gap-3 shrink-0 overflow-x-auto thin-scroll flex-nowrap">
+      <div className="bg-slate-50/85 border-b border-slate-200/80 px-2.5 min-h-[32px] py-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 shrink-0">
         <div className="flex items-center gap-1 text-[11px] whitespace-nowrap shrink-0">
           {kpiCards.map((card, idx) => {
             const active = kpiFilter === card.key;
@@ -1131,6 +1179,172 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
                 onQuickClearInhouseForTargets(selectedTargets);
               }
             }}
+            bulkEditOpen={bulkEditOpen}
+            onToggleBulkEdit={() => setBulkEditOpen((v) => !v)}
+            expandedControls={
+              <div className="flex flex-wrap items-center gap-2 text-[11px] w-full">
+                <label className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                  <span>Book:</span>
+                  <input
+                    type="date"
+                    aria-label="Bulk card Booking Date"
+                    value={batchBookingDate}
+                    onChange={(ev) => {
+                      const val = ev.target.value;
+                      setBatchBookingDate(val);
+                      if (val) {
+                        onUpdateProfileFieldsForTargets(
+                          selectedTargets,
+                          { bookingDate: val },
+                          `Updated Booking Date on ${selectedTargets.length} selected`
+                        );
+                      }
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px]"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                  <span>Est Ready:</span>
+                  <input
+                    type="date"
+                    aria-label="Bulk card Est Ready Date"
+                    value={batchEstReadyDate}
+                    onChange={(ev) => {
+                      const val = ev.target.value;
+                      setBatchEstReadyDate(val);
+                      if (val) {
+                        onUpdateProfileFieldsForTargets(
+                          selectedTargets,
+                          { estReadyDate: val },
+                          `Updated Est Ready Date on ${selectedTargets.length} selected`
+                        );
+                      }
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px]"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                  <span>Act Ready:</span>
+                  <input
+                    type="date"
+                    aria-label="Bulk card Act Ready Date"
+                    value={batchReadyDate}
+                    onChange={(ev) => {
+                      const val = ev.target.value;
+                      setBatchReadyDate(val);
+                      if (val) {
+                        onUpdateProfileFieldsForTargets(
+                          selectedTargets,
+                          { actReadyDate: val },
+                          `Updated Act Ready Date on ${selectedTargets.length} selected`
+                        );
+                      }
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px]"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                  <span>ETA:</span>
+                  <input
+                    type="date"
+                    aria-label="Bulk card ETA Date"
+                    value={batchEta}
+                    onChange={(ev) => {
+                      const val = ev.target.value;
+                      setBatchEta(val);
+                      if (val) {
+                        onUpdateProfileFieldsForTargets(
+                          selectedTargets,
+                          { eta: val },
+                          `Updated ETA on ${selectedTargets.length} selected`
+                        );
+                      }
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px]"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                  <span>Inhouse:</span>
+                  <input
+                    type="date"
+                    aria-label="Bulk card Inhouse Date"
+                    value={batchInhouseDate}
+                    onChange={(ev) => {
+                      const val = ev.target.value;
+                      setBatchInhouseDate(val);
+                      if (val) onQuickMarkInhouseForTargets(selectedTargets, val);
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px]"
+                  />
+                </label>
+                <select
+                  aria-label="Bulk card PI Status"
+                  defaultValue=""
+                  onChange={(ev) => {
+                    const val = ev.target.value as PiStatus;
+                    if (!val) return;
+                    onUpdateProfileFieldsForTargets(
+                      selectedTargets,
+                      { piStatus: val },
+                      `Updated PI Status (${val}) on ${selectedTargets.length} selected`
+                    );
+                    ev.target.value = '';
+                  }}
+                  className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium cursor-pointer"
+                >
+                  <option value="">PI Status...</option>
+                  {PI_STATUS_OPTIONS.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Bulk card Payment Status"
+                  defaultValue=""
+                  onChange={(ev) => {
+                    const val = ev.target.value as PaymentStatus;
+                    if (!val) return;
+                    onUpdateProfileFieldsForTargets(
+                      selectedTargets,
+                      { paymentStatus: val },
+                      `Updated Payment (${val}) on ${selectedTargets.length} selected`
+                    );
+                    ev.target.value = '';
+                  }}
+                  className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium cursor-pointer"
+                >
+                  <option value="">Payment...</option>
+                  {PAYMENT_OPTIONS.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Bulk card Docs Shared"
+                  defaultValue=""
+                  onChange={(ev) => {
+                    const val = ev.target.value as DocsSharedStatus;
+                    if (!val) return;
+                    onUpdateProfileFieldsForTargets(
+                      selectedTargets,
+                      { docsShared: val },
+                      `Updated Docs (${val}) on ${selectedTargets.length} selected`
+                    );
+                    ev.target.value = '';
+                  }}
+                  className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium cursor-pointer"
+                >
+                  <option value="">Docs...</option>
+                  {DOCS_OPTIONS.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            }
             onClearSelection={onClearSelection}
           />
         </>
@@ -1155,8 +1369,9 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
                   <th className="min-w-[104px]">Item</th>
                   <th className="min-w-[104px]">PI No.</th>
                   <th className="min-w-[90px]">PI Status</th>
-                  <th className="w-[104px]">Ready Date</th>
-                  <th className="w-[104px]">ETA</th>
+                  <th className="w-[126px]">Booking Date</th>
+                  <th className="w-[132px]">Ready Date</th>
+                  <th className="w-[126px]">ETA</th>
                   <th className="min-w-[140px]">Inhouse Date &amp; Status</th>
                   <th className="min-w-[94px]">Payment Status</th>
                   <th className="min-w-[64px]">Docs</th>

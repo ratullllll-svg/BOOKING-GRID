@@ -4,6 +4,7 @@ import type {
   EntityProfile,
   EntityType,
   PaymentStatus,
+  PiEbsStatus,
   PiStatus,
   RightPanelTab,
   SummaryEntity,
@@ -17,6 +18,7 @@ const INITIAL_BATCH = 24;
 
 const PAYMENT_OPTIONS: PaymentStatus[] = ['LC Shared', 'RTGS Shared', 'TT Shared', 'Pending'];
 const PI_STATUS_OPTIONS: PiStatus[] = ['Pending', 'Received', 'Checked', 'Revised', 'Approved'];
+const EBS_OPTIONS: PiEbsStatus[] = ['Pending', 'Done', 'N/A'];
 const DOCS_OPTIONS: DocsSharedStatus[] = ['Yes', 'No', 'Partial'];
 
 interface SummaryCardsViewProps {
@@ -226,7 +228,7 @@ const SummaryCardsViewComponent: React.FC<SummaryCardsViewProps> = ({
                       onChange={(ev) =>
                         onUpdateProfileFieldsForTargets(targets, { piNo: ev.target.value })
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
@@ -238,7 +240,7 @@ const SummaryCardsViewComponent: React.FC<SummaryCardsViewProps> = ({
                           piStatus: ev.target.value as PiStatus,
                         })
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
                     >
                       {PI_STATUS_OPTIONS.map((o) => (
                         <option key={o} value={o}>
@@ -248,7 +250,7 @@ const SummaryCardsViewComponent: React.FC<SummaryCardsViewProps> = ({
                     </select>
                   </label>
                   <label className="flex flex-col gap-0.5">
-                    <span className="text-slate-500 font-medium">Payment</span>
+                    <span className="text-slate-500 font-medium">Payment Status</span>
                     <select
                       value={e.paymentStatus}
                       onChange={(ev) =>
@@ -256,7 +258,7 @@ const SummaryCardsViewComponent: React.FC<SummaryCardsViewProps> = ({
                           paymentStatus: ev.target.value as PaymentStatus,
                         })
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
                     >
                       {PAYMENT_OPTIONS.map((o) => (
                         <option key={o} value={o}>
@@ -274,7 +276,7 @@ const SummaryCardsViewComponent: React.FC<SummaryCardsViewProps> = ({
                           docsShared: ev.target.value as DocsSharedStatus,
                         })
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
                     >
                       {DOCS_OPTIONS.map((o) => (
                         <option key={o} value={o}>
@@ -284,28 +286,85 @@ const SummaryCardsViewComponent: React.FC<SummaryCardsViewProps> = ({
                     </select>
                   </label>
                   <label className="flex flex-col gap-0.5">
-                    <span className="text-slate-500 font-medium">Ready Date</span>
+                    <span className="text-slate-500 font-medium">Booking Date</span>
                     <input
                       type="date"
-                      value={e.actReadyDate || e.estReadyDate || ''}
+                      value={e.bookingDate || ''}
+                      onChange={(ev) =>
+                        onUpdateProfileFieldsForTargets(targets, {
+                          bookingDate: ev.target.value,
+                        })
+                      }
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">Est. Ready Date</span>
+                    <input
+                      type="date"
+                      value={e.estReadyDate || ''}
+                      onChange={(ev) =>
+                        onUpdateProfileFieldsForTargets(targets, {
+                          estReadyDate: ev.target.value,
+                        })
+                      }
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">Act. Ready Date</span>
+                    <input
+                      type="date"
+                      value={e.actReadyDate || ''}
                       onChange={(ev) =>
                         onUpdateProfileFieldsForTargets(targets, {
                           actReadyDate: ev.target.value,
                         })
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
                     <span className="text-slate-500 font-medium">ETA</span>
                     <input
                       type="date"
-                      value={e.eta}
+                      value={e.eta || ''}
                       onChange={(ev) =>
                         onUpdateProfileFieldsForTargets(targets, { eta: ev.target.value })
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
                     />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">Inhouse Date</span>
+                    <input
+                      type="date"
+                      value={e.inhouseDate || ''}
+                      onChange={(ev) => {
+                        const val = ev.target.value;
+                        if (val) onQuickMarkInhouseForTargets(targets, val);
+                        else onQuickClearInhouseForTargets(targets);
+                      }}
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">PI EBS Entry</span>
+                    <select
+                      value={e.piEbsStatus}
+                      onChange={(ev) =>
+                        onUpdateProfileFieldsForTargets(targets, {
+                          piEbsStatus: ev.target.value as PiEbsStatus,
+                        })
+                      }
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
+                    >
+                      {EBS_OPTIONS.map((o) => (
+                        <option key={o} value={o}>
+                          {o}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                 </div>
               }

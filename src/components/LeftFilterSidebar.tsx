@@ -290,20 +290,20 @@ export const LeftFilterSidebar: React.FC<LeftFilterSidebarProps> = memo(({
           <option value="bookingDate">Booking / Ready Date</option>
           <option value="inhouseDate">Inhouse Date</option>
         </select>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
           <input
             type="date"
             aria-label="Date range from"
             value={filters.dateFrom}
             onChange={(e) => onSetFilter('dateFrom', e.target.value)}
-            className="rounded-xl px-2 py-1 font-mono text-[10px] mac-input"
+            className="min-h-[34px] rounded-xl px-2 py-1 font-mono text-[11px] mac-input"
           />
           <input
             type="date"
             aria-label="Date range to"
             value={filters.dateTo}
             onChange={(e) => onSetFilter('dateTo', e.target.value)}
-            className="rounded-xl px-2 py-1 font-mono text-[10px] mac-input"
+            className="min-h-[34px] rounded-xl px-2 py-1 font-mono text-[11px] mac-input"
           />
         </div>
       </div>
@@ -438,13 +438,27 @@ export const LeftFilterSidebar: React.FC<LeftFilterSidebarProps> = memo(({
   const meta = SECTION_META[activeSection];
 
   return (
-    <aside
-      aria-label="Filters and Views Sidebar"
-      style={{ width: expanded ? 328 : 48 }}
-      className={`bg-white border border-slate-200/80 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] rounded-[18px] flex-row overflow-hidden shrink-0 z-20 transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-        expanded ? 'flex' : 'hidden md:flex'
-      }`}
+    <div
+      className={
+        expanded
+          ? 'fixed inset-0 z-40 flex p-2 md:static md:inset-auto md:z-20 md:p-0 md:h-full shrink-0'
+          : 'hidden md:flex md:h-full shrink-0 z-20'
+      }
     >
+      {expanded && (
+        <button
+          type="button"
+          aria-label="Close Filter Backdrop"
+          onClick={() => onCollapse(true)}
+          className="fixed inset-0 bg-slate-900/35 md:hidden cursor-pointer"
+        />
+      )}
+      <aside
+        aria-label="Filters and Views Sidebar"
+        className={`relative z-10 bg-white border border-slate-200/80 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] rounded-[18px] flex flex-row overflow-hidden shrink-0 h-full transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          expanded ? 'w-[min(328px,92vw)] md:w-[328px]' : 'w-[48px]'
+        }`}
+      >
       {/* Persistent 48px Interactive Icon Rail */}
       <div className="flex flex-col items-center py-3 gap-2 h-full w-[48px] shrink-0">
         <button
@@ -525,9 +539,9 @@ export const LeftFilterSidebar: React.FC<LeftFilterSidebarProps> = memo(({
         </button>
       </div>
 
-      {/* Expanded 280px Section Drawer */}
+      {/* Expanded Drawer */}
       {expanded && (
-        <div className="flex flex-col h-full w-[280px] shrink-0 border-l border-slate-900/8">
+        <div className="flex flex-col h-full flex-1 min-w-0 md:w-[280px] md:flex-none border-l border-slate-900/8">
           <div className="px-3.5 py-2.5 border-b border-slate-900/8 flex items-center justify-between bg-white/40 shrink-0 gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -706,6 +720,7 @@ export const LeftFilterSidebar: React.FC<LeftFilterSidebarProps> = memo(({
           </div>
         </div>
       )}
-    </aside>
+      </aside>
+    </div>
   );
 });

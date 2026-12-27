@@ -43,9 +43,25 @@ interface TopBarProps {
   notifOpen: boolean;
   onToggleNotif: () => void;
   onCloseNotif: () => void;
-  onOpenPanelFromAlert: (entityType: EntityType, entityName: string, tab: RightPanelTab) => void;
-  onQuickMakeReq: (entityType: EntityType, entityName: string) => void;
-  onQuickMarkInhouse: (entityType: EntityType, entityName: string) => void;
+  onOpenPanelFromAlert: (
+    entityType: EntityType,
+    entityName: string,
+    tab: RightPanelTab,
+    season?: string,
+    buyer?: string
+  ) => void;
+  onQuickMakeReq: (
+    entityType: EntityType,
+    entityName: string,
+    season?: string,
+    buyer?: string
+  ) => void;
+  onQuickMarkInhouse: (
+    entityType: EntityType,
+    entityName: string,
+    season?: string,
+    buyer?: string
+  ) => void;
   onQuickAddRow: () => void;
   onOpenImportModal: () => void;
   onExportActivePage: () => void;
@@ -214,7 +230,7 @@ export const TopBar: React.FC<TopBarProps> = memo(({
           aria-label="Filter by Season"
           value={seasons.includes(selectedSeason) ? selectedSeason : 'ALL'}
           onChange={(e) => onSeasonChange(e.target.value)}
-          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden 2xl:block cursor-pointer shrink-0 max-w-[115px]"
+          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden xl:block cursor-pointer shrink-0 max-w-[115px]"
         >
           <option value="ALL">All Seasons</option>
           {seasons.map((s) => (
@@ -228,7 +244,7 @@ export const TopBar: React.FC<TopBarProps> = memo(({
           aria-label="Filter by Buyer"
           value={buyers.includes(selectedBuyer) ? selectedBuyer : 'ALL'}
           onChange={(e) => onBuyerChange(e.target.value)}
-          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden 2xl:block cursor-pointer shrink-0 max-w-[110px]"
+          className="h-[32px] px-2.5 rounded-full mac-input text-[11px] font-medium text-slate-700 hidden xl:block cursor-pointer shrink-0 max-w-[110px]"
         >
           <option value="ALL">All Buyers</option>
           {buyers.map((b) => (
@@ -302,7 +318,7 @@ export const TopBar: React.FC<TopBarProps> = memo(({
               ref={popoverRef}
               role="dialog"
               aria-label="Live Alerts and Inbound Warnings"
-              className={`absolute right-0 top-[42px] w-[405px] max-h-[75vh] liquid-glass-modal rounded-[24px] z-50 flex flex-col overflow-hidden origin-top-right ${
+              className={`fixed right-3 top-[66px] md:absolute md:right-0 md:top-[42px] w-[min(405px,calc(100vw-24px))] max-h-[75vh] liquid-glass-modal rounded-[24px] z-50 flex flex-col overflow-hidden origin-top-right ${
                 notifClosing
                   ? 'popover-spring-exit pointer-events-none'
                   : 'popover-spring-enter'
@@ -363,8 +379,16 @@ export const TopBar: React.FC<TopBarProps> = memo(({
                             {isPickup ? (
                               <button
                                 type="button"
-                                onClick={() => onOpenPanelFromAlert(a.entityType, a.entityName, 'inDate')}
-                                className="px-3 py-1 rounded-full bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-semibold cursor-pointer transition-all active:scale-95"
+                                onClick={() =>
+                                  onOpenPanelFromAlert(
+                                    a.entityType,
+                                    a.entityName,
+                                    'inDate',
+                                    a.season,
+                                    a.buyer
+                                  )
+                                }
+                                className="px-3 py-1.5 rounded-full bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-semibold cursor-pointer transition-all active:scale-95"
                               >
                                 Enter Pickup Date
                               </button>
@@ -372,15 +396,29 @@ export const TopBar: React.FC<TopBarProps> = memo(({
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => onQuickMakeReq(a.entityType, a.entityName)}
-                                  className="px-3 py-1 rounded-full mac-btn-primary text-[11px] font-semibold cursor-pointer"
+                                  onClick={() =>
+                                    onQuickMakeReq(
+                                      a.entityType,
+                                      a.entityName,
+                                      a.season,
+                                      a.buyer
+                                    )
+                                  }
+                                  className="px-3 py-1.5 rounded-full mac-btn-primary text-[11px] font-semibold cursor-pointer"
                                 >
                                   Check &amp; Make Req
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => onQuickMarkInhouse(a.entityType, a.entityName)}
-                                  className="px-3 py-1 rounded-full mac-btn-emerald text-[11px] font-semibold cursor-pointer"
+                                  onClick={() =>
+                                    onQuickMarkInhouse(
+                                      a.entityType,
+                                      a.entityName,
+                                      a.season,
+                                      a.buyer
+                                    )
+                                  }
+                                  className="px-3 py-1.5 rounded-full mac-btn-emerald text-[11px] font-semibold cursor-pointer"
                                 >
                                   Mark Inhouse
                                 </button>

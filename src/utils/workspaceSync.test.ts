@@ -410,3 +410,23 @@ test('mergeHistoryEvents unions local and cloud audit logs sorted newest-first w
   assert.deepEqual(res.idsToUpload, ['h-local']);
 });
 
+test('sanitizePersistedWorkspace preserves explicitly cleared bookingDate and normalizes slice profiles', () => {
+  const res = sanitizePersistedWorkspace(
+    {
+      supplierProfiles: {
+        YKK: { bookingDate: '', estReadyDate: '06/12/2026', actReadyDate: '7-Dec-26', eta: '' },
+        "YKK::S3 2027::Levi's": { bookingDate: '12/11/2026' },
+      },
+      trimsRows: [makeTrims('t-1', { bookingDate: '' })],
+    },
+    buildDemoData,
+    'Rahat'
+  );
+  assert.equal(res.supplierProfiles.YKK.bookingDate, '');
+  assert.equal(res.supplierProfiles.YKK.estReadyDate, '2026-12-06');
+  assert.equal(res.supplierProfiles.YKK.actReadyDate, '2026-12-07');
+  assert.equal(res.supplierProfiles["YKK::S3 2027::Levi's"].bookingDate, '2026-11-12');
+  assert.equal(res.trimsRows[0].bookingDate, '');
+});
+
+

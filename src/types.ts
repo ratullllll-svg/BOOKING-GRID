@@ -208,6 +208,8 @@ export interface AlertItem {
   type: 'pickup' | 'eta';
   entityType: EntityType;
   entityName: string;
+  season?: string;
+  buyer?: string;
   date: string;
   label: string;
 }

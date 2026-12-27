@@ -19,6 +19,7 @@ import {
 import { DEFAULT_BUYERS, DEFAULT_SAMPLINGS, DEFAULT_SEASONS } from '../data/demoData';
 import type {
   EntityProfile,
+  EntityType,
   FabricBulkSettings,
   FabricRow,
   FabricViewMode,
@@ -68,7 +69,17 @@ interface FabricGridViewProps {
   onAddRowForMill: (millName: string) => void;
   onAddRowForSection: (buyer: string, season: string, sampling: string) => void;
   onDeleteRow: (rowId: string) => void;
-  onOpenRightPanel: (millName: string, tab: RightPanelTab) => void;
+  onOpenRightPanel: (
+    millName: string,
+    tab: RightPanelTab,
+    season?: string,
+    buyer?: string
+  ) => void;
+  onUpdateEntityProfileFields: (
+    targets: Array<{ entityType: EntityType; name: string; season?: string; buyer?: string }>,
+    patch: Partial<EntityProfile>,
+    toastLabel?: string
+  ) => void;
   selectedBuyer: string;
   selectedSeason: string;
   selectedSampling: string;
@@ -105,7 +116,12 @@ interface FabricGridRowProps {
   onUpdateCell: <K extends keyof FabricRow>(rowId: string, field: K, value: FabricRow[K]) => void;
   onCycleFlag: (rowId: string) => void;
   onDeleteRow: (rowId: string) => void;
-  onOpenRightPanel: (millName: string, tab: RightPanelTab) => void;
+  onOpenRightPanel: (
+    millName: string,
+    tab: RightPanelTab,
+    season?: string,
+    buyer?: string
+  ) => void;
 }
 
 const FabricGridRow = memo<FabricGridRowProps>(
@@ -299,7 +315,7 @@ const FabricGridRow = memo<FabricGridRowProps>(
             {viewMode === 'flat' && (
               <button
                 type="button"
-                onClick={() => onOpenRightPanel(r.mill, 'inDate')}
+                onClick={() => onOpenRightPanel(r.mill, 'inDate', r.season, r.buyer)}
                 title={`Open ${r.mill} details`}
                 className="px-1.5 text-[10px] font-semibold text-indigo-700 hover:underline cursor-pointer shrink-0"
               >
@@ -489,6 +505,7 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
   onAddRowForSection,
   onDeleteRow,
   onOpenRightPanel,
+  onUpdateEntityProfileFields,
   selectedBuyer,
   selectedSeason,
   selectedSampling,
@@ -634,7 +651,7 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           )}
 
           {displayMode === 'table' && viewMode !== 'flat' && (
-            <div className="hidden md:flex items-center gap-1.5 text-[11px] shrink-0">
+            <div className="flex items-center gap-1.5 text-[11px] shrink-0">
               <button
                 type="button"
                 onClick={() => onToggleAllGroups(false)}
@@ -965,6 +982,7 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
             onCycleFlag={onCycleFlag}
             onDeleteRow={onDeleteRow}
             onOpenRightPanel={onOpenRightPanel}
+            onUpdateEntityProfileFields={onUpdateEntityProfileFields}
           />
           <FloatingBulkBar
             selectedCount={selectedIds.length}

@@ -204,7 +204,7 @@ const TestReportsCardsViewComponent: React.FC<TestReportsCardsViewProps> = ({
                       onChange={(e) =>
                         onUpdateCell(row.id, 'garmentPackage', e.target.value as TestPackageOption)
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
                     >
                       {TEST_PACKAGE_OPTIONS.map((o) => (
                         <option key={o || 'empty'} value={o}>
@@ -220,7 +220,7 @@ const TestReportsCardsViewComponent: React.FC<TestReportsCardsViewProps> = ({
                       onChange={(e) =>
                         onUpdateCell(row.id, 'garmentTestResult', e.target.value as TestResultOption)
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
                     >
                       {TEST_RESULT_OPTIONS.map((o) => (
                         <option key={o || 'empty'} value={o}>
@@ -235,16 +235,16 @@ const TestReportsCardsViewComponent: React.FC<TestReportsCardsViewProps> = ({
                       type="text"
                       value={row.garmentReportNo}
                       onChange={(e) => onUpdateCell(row.id, 'garmentReportNo', e.target.value)}
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
                     <span className="text-slate-500 font-medium">Report Date</span>
                     <input
                       type="date"
-                      value={row.garmentReportDate}
+                      value={row.garmentReportDate || ''}
                       onChange={(e) => onUpdateCell(row.id, 'garmentReportDate', e.target.value)}
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
@@ -254,7 +254,7 @@ const TestReportsCardsViewComponent: React.FC<TestReportsCardsViewProps> = ({
                       onChange={(e) =>
                         onUpdateCell(row.id, 'fabricPackage', e.target.value as TestPackageOption)
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
                     >
                       {TEST_PACKAGE_OPTIONS.map((o) => (
                         <option key={o || 'empty'} value={o}>
@@ -270,7 +270,7 @@ const TestReportsCardsViewComponent: React.FC<TestReportsCardsViewProps> = ({
                       onChange={(e) =>
                         onUpdateCell(row.id, 'fabricTestResult', e.target.value as TestResultOption)
                       }
-                      className="h-[28px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-semibold text-slate-900 cursor-pointer focus:outline-none focus:border-slate-900"
                     >
                       {TEST_RESULT_OPTIONS.map((o) => (
                         <option key={o || 'empty'} value={o}>
@@ -279,11 +279,49 @@ const TestReportsCardsViewComponent: React.FC<TestReportsCardsViewProps> = ({
                       ))}
                     </select>
                   </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">Fabric Test #</span>
+                    <input
+                      type="text"
+                      value={row.fabricTestNo}
+                      onChange={(e) => onUpdateCell(row.id, 'fabricTestNo', e.target.value)}
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 font-mono text-slate-900 focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 font-medium">Wash / Color</span>
+                    <input
+                      type="text"
+                      value={row.washColor}
+                      onChange={(e) => onUpdateCell(row.id, 'washColor', e.target.value)}
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5 col-span-2">
+                    <span className="text-slate-500 font-medium">Garment Remarks</span>
+                    <input
+                      type="text"
+                      value={row.garmentReportRemarks}
+                      onChange={(e) => onUpdateCell(row.id, 'garmentReportRemarks', e.target.value)}
+                      placeholder="Garment test notes..."
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5 col-span-2">
+                    <span className="text-slate-500 font-medium">Fabric Remarks</span>
+                    <input
+                      type="text"
+                      value={row.fabricReportRemarks}
+                      onChange={(e) => onUpdateCell(row.id, 'fabricReportRemarks', e.target.value)}
+                      placeholder="Fabric test notes..."
+                      className="h-[32px] px-2 rounded-lg bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-900"
+                    />
+                  </label>
                   <div className="col-span-2 flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onCycleFlag(row.id)}
-                      className="h-[28px] flex-1 px-2 rounded-lg bg-white border border-slate-200 text-slate-700 font-semibold hover:bg-slate-100 cursor-pointer"
+                      className="h-[32px] flex-1 px-2 rounded-lg bg-white border border-slate-200 text-slate-700 font-semibold hover:bg-slate-100 cursor-pointer"
                     >
                       Flag: {row.rowColor === 'green' ? 'Green' : row.rowColor === 'red' ? 'Red' : 'Default'}
                     </button>
@@ -292,7 +330,7 @@ const TestReportsCardsViewComponent: React.FC<TestReportsCardsViewProps> = ({
                       onClick={() => onDeleteRow(row.id)}
                       aria-label={`Delete test report ${primaryTitle}`}
                       title="Delete row"
-                      className="h-[28px] w-[28px] rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 inline-flex items-center justify-center cursor-pointer shrink-0"
+                      className="h-[32px] w-[32px] rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 inline-flex items-center justify-center cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

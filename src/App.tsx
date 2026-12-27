@@ -65,8 +65,10 @@ import {
   getProfileOrDefault,
   groupRowsByBuyerSeasonSampling,
   makeEntityKey,
+  makeSliceProfileKey,
   mapImportedFabricRows,
   mapImportedTrimsRows,
+  normalizeIsoDateInput,
   pruneSelectedIds,
   removeIdsFromRows,
   renameEntityAcrossRows,
@@ -76,6 +78,12 @@ import {
   toggleGroupSelection,
   toggleIdSelection,
 } from './utils/merchLogic';
+import {
+  loadPersistedAttachments,
+  makeAttachmentStorageKey,
+  resolveAttachmentFromStore,
+  savePersistedAttachments,
+} from './utils/attachmentStore';
 import {
   applyTestReportCellUpdate,
   extractTestReportsFromSheets,
@@ -233,7 +241,7 @@ async function parseWorkbookToSheets(buf: ArrayBuffer): Promise<ParsedExcelSheet
       headers.forEach((h, c) => {
         let v = arr[c];
         if (v instanceof Date && !Number.isNaN(v.getTime())) {
-          v = v.toISOString().split('T')[0];
+          v = normalizeIsoDateInput(v);
         }
         obj[h] = v !== undefined && v !== null ? String(v).trim() : '';
       });
@@ -325,7 +333,11 @@ export default function App() {
   const [pendingImport, setPendingImport] = useState<PendingImportData | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [parsedPiItems, setParsedPiItems] = useState<ParsedPiItem[]>([]);
-  const [attachments, setAttachments] = useState<Record<string, AttachmentBlob>>({});
+  const [attachments, setAttachments] = useState<Record<string, AttachmentBlob>>(() =>
+    loadPersistedAttachments()
+  );
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const [previewState, setPreviewState] = useState<{
     open: boolean;
     title: string;
@@ -406,6 +418,8 @@ export default function App() {
   ownerNameRef.current = ownerName;
   const activePageRef = useRef(activePage);
   activePageRef.current = activePage;
+  const activeTestAccountRef = useRef(activeTestAccount);
+  activeTestAccountRef.current = activeTestAccount;
   const fabricBulkRef = useRef(fabricBulk);
   fabricBulkRef.current = fabricBulk;
   const fabricRowsRef = useRef(fabricRows);
@@ -414,6 +428,8 @@ export default function App() {
   trimsRowsRef.current = trimsRows;
   const testReportRowsRef = useRef(testReportRows);
   testReportRowsRef.current = testReportRows;
+  const testReportExtraColsRef = useRef(testReportExtraCols);
+  testReportExtraColsRef.current = testReportExtraCols;
   const millProfilesRef = useRef(millProfiles);
   millProfilesRef.current = millProfiles;
   const supplierProfilesRef = useRef(supplierProfiles);
@@ -461,88 +477,114 @@ export default function App() {
     []
   );
 
-  // Debounced (>= 1.2s) flush of dirty records & history to /drives/{driveId}
+  // Debounced (>= 1.2s) and immediate online/hide flush of dirty records & history to /drives/{driveId}
+  const flushCloudQueueNow = useCallback(async () => {
+    const currentOwner = ownerNameRef.current.trim();
+    if (!currentOwner) return;
+    const queue = pendingCloudQueueRef.current;
+    const hasPending =
+      queue.header ||
+      queue.fabricIds.size > 0 ||
+      queue.trimsIds.size > 0 ||
+      queue.profiles.size > 0 ||
+      queue.testReportIds.size > 0 ||
+      queue.historyIds.size > 0 ||
+      queue.deleteFabricIds.size > 0 ||
+      queue.deleteTrimsIds.size > 0 ||
+      queue.deleteTestReportIds.size > 0;
+    if (!hasPending) return;
+
+    const driveId = makeNamedDriveId(currentOwner);
+    const flushHeader = queue.header || !hasWorkspaceDocRef.current;
+    const fabricIds = Array.from(queue.fabricIds);
+    const trimsIds = Array.from(queue.trimsIds);
+    const profileKeys = Array.from(queue.profiles);
+    const testReportIds = Array.from(queue.testReportIds);
+    const historyIds = Array.from(queue.historyIds);
+    const deleteFabricIds = Array.from(queue.deleteFabricIds);
+    const deleteTrimsIds = Array.from(queue.deleteTrimsIds);
+    const deleteTestReportIds = Array.from(queue.deleteTestReportIds);
+
+    queue.header = false;
+    queue.fabricIds.clear();
+    queue.trimsIds.clear();
+    queue.profiles.clear();
+    queue.testReportIds.clear();
+    queue.historyIds.clear();
+    queue.deleteFabricIds.clear();
+    queue.deleteTrimsIds.clear();
+    queue.deleteTestReportIds.clear();
+
+    try {
+      const fb = await getFirebase();
+      const supPatch: Record<string, EntityProfile> = {};
+      const millPatch: Record<string, EntityProfile> = {};
+      for (const pKey of profileKeys) {
+        const sepIdx = pKey.indexOf('::');
+        if (sepIdx === -1) continue;
+        const eType = pKey.slice(0, sepIdx) as EntityType;
+        const eName = pKey.slice(sepIdx + 2);
+        const prof =
+          eType === 'mill' ? millProfilesRef.current[eName] : supplierProfilesRef.current[eName];
+        if (prof) {
+          if (eType === 'mill') millPatch[eName] = prof;
+          else supPatch[eName] = prof;
+        }
+      }
+
+      const fabricIdSet = new Set(fabricIds);
+      const trimsIdSet = new Set(trimsIds);
+      const testIdSet = new Set(testReportIds);
+      const histIdSet = new Set(historyIds);
+
+      await fb.syncNamedDriveWorkspaceToCloud({
+        driveId,
+        ownerName: currentOwner,
+        activePage: activePageRef.current,
+        bulk: fabricBulkRef.current,
+        hasWorkspaceDoc: hasWorkspaceDocRef.current,
+        syncHeader: flushHeader,
+        fabricRows: fabricRowsRef.current.filter((r) => fabricIdSet.has(r.id)),
+        trimsRows: trimsRowsRef.current.filter((r) => trimsIdSet.has(r.id)),
+        testReportRows: testReportRowsRef.current.filter((r) => testIdSet.has(r.id)),
+        supplierProfiles: supPatch,
+        millProfiles: millPatch,
+        historyEvents: historyEventsRef.current.filter((h) => histIdSet.has(h.id)),
+        knownFabricIds: knownFabricIdsRef.current,
+        knownTrimsIds: knownTrimsIdsRef.current,
+        knownProfileIds: knownProfileIdsRef.current,
+        knownTestReportIds: knownTestReportIdsRef.current,
+        knownHistoryIds: knownHistoryIdsRef.current,
+        fabricIdsToDelete: deleteFabricIds,
+        trimsIdsToDelete: deleteTrimsIds,
+        testReportIdsToDelete: deleteTestReportIds,
+      });
+      hasWorkspaceDocRef.current = true;
+    } catch (err) {
+      // Re-queue failed IDs so reconnect/visibility retries automatically
+      if (flushHeader) queue.header = true;
+      for (const id of fabricIds) queue.fabricIds.add(id);
+      for (const id of trimsIds) queue.trimsIds.add(id);
+      for (const k of profileKeys) queue.profiles.add(k);
+      for (const id of testReportIds) queue.testReportIds.add(id);
+      for (const id of historyIds) queue.historyIds.add(id);
+      for (const id of deleteFabricIds) queue.deleteFabricIds.add(id);
+      for (const id of deleteTrimsIds) queue.deleteTrimsIds.add(id);
+      for (const id of deleteTestReportIds) queue.deleteTestReportIds.add(id);
+      console.error('Background Named Drive flush error (queued for retry):', err);
+    }
+  }, []);
+
   const scheduleCloudFlush = useCallback(() => {
     const activeOwner = ownerNameRef.current.trim();
     if (!activeOwner) return;
     if (cloudDebounceTimerRef.current) {
       window.clearTimeout(cloudDebounceTimerRef.current);
     }
-    cloudDebounceTimerRef.current = window.setTimeout(async () => {
-      const currentOwner = ownerNameRef.current.trim();
-      if (!currentOwner) return;
-      const driveId = makeNamedDriveId(currentOwner);
-      const queue = pendingCloudQueueRef.current;
-      const flushHeader = queue.header || !hasWorkspaceDocRef.current;
-      const fabricIds = Array.from(queue.fabricIds);
-      const trimsIds = Array.from(queue.trimsIds);
-      const profileKeys = Array.from(queue.profiles);
-      const testReportIds = Array.from(queue.testReportIds);
-      const historyIds = Array.from(queue.historyIds);
-      const deleteFabricIds = Array.from(queue.deleteFabricIds);
-      const deleteTrimsIds = Array.from(queue.deleteTrimsIds);
-      const deleteTestReportIds = Array.from(queue.deleteTestReportIds);
-
-      queue.header = false;
-      queue.fabricIds.clear();
-      queue.trimsIds.clear();
-      queue.profiles.clear();
-      queue.testReportIds.clear();
-      queue.historyIds.clear();
-      queue.deleteFabricIds.clear();
-      queue.deleteTrimsIds.clear();
-      queue.deleteTestReportIds.clear();
-
-      try {
-        const fb = await getFirebase();
-        const supPatch: Record<string, EntityProfile> = {};
-        const millPatch: Record<string, EntityProfile> = {};
-        for (const pKey of profileKeys) {
-          const sepIdx = pKey.indexOf('::');
-          if (sepIdx === -1) continue;
-          const eType = pKey.slice(0, sepIdx) as EntityType;
-          const eName = pKey.slice(sepIdx + 2);
-          const prof =
-            eType === 'mill' ? millProfilesRef.current[eName] : supplierProfilesRef.current[eName];
-          if (prof) {
-            if (eType === 'mill') millPatch[eName] = prof;
-            else supPatch[eName] = prof;
-          }
-        }
-
-        const fabricIdSet = new Set(fabricIds);
-        const trimsIdSet = new Set(trimsIds);
-        const testIdSet = new Set(testReportIds);
-        const histIdSet = new Set(historyIds);
-
-        await fb.syncNamedDriveWorkspaceToCloud({
-          driveId,
-          ownerName: currentOwner,
-          activePage: activePageRef.current,
-          bulk: fabricBulkRef.current,
-          hasWorkspaceDoc: hasWorkspaceDocRef.current,
-          syncHeader: flushHeader,
-          fabricRows: fabricRowsRef.current.filter((r) => fabricIdSet.has(r.id)),
-          trimsRows: trimsRowsRef.current.filter((r) => trimsIdSet.has(r.id)),
-          testReportRows: testReportRowsRef.current.filter((r) => testIdSet.has(r.id)),
-          supplierProfiles: supPatch,
-          millProfiles: millPatch,
-          historyEvents: historyEventsRef.current.filter((h) => histIdSet.has(h.id)),
-          knownFabricIds: knownFabricIdsRef.current,
-          knownTrimsIds: knownTrimsIdsRef.current,
-          knownProfileIds: knownProfileIdsRef.current,
-          knownTestReportIds: knownTestReportIdsRef.current,
-          knownHistoryIds: knownHistoryIdsRef.current,
-          fabricIdsToDelete: deleteFabricIds,
-          trimsIdsToDelete: deleteTrimsIds,
-          testReportIdsToDelete: deleteTestReportIds,
-        });
-        hasWorkspaceDocRef.current = true;
-      } catch (err) {
-        console.error('Background Named Drive flush error:', err);
-      }
+    cloudDebounceTimerRef.current = window.setTimeout(() => {
+      void flushCloudQueueNow();
     }, 1200);
-  }, []);
+  }, [flushCloudQueueNow]);
 
   const recordHistory = useCallback(
     (params: {
@@ -966,36 +1008,41 @@ export default function App() {
     showToast(`Exported ${events.length} history entries (.csv)`, 'success');
   }, [showToast]);
 
-  // Fast localStorage persistence (120ms debounce + visibilitychange/pagehide/beforeunload flush)
-  const latestPayloadRef = useRef<PersistedWorkspace | null>(null);
+  // Fast localStorage persistence (120ms debounce + synchronous ref reads on visibilitychange/pagehide/beforeunload)
   const saveTimerRef = useRef<number | null>(null);
 
   const flushLocalStorageNow = useCallback(() => {
-    const payload = latestPayloadRef.current;
-    if (!payload) return;
+    const payload: PersistedWorkspace = {
+      activePage: activePageRef.current,
+      activeTestAccount: activeTestAccountRef.current,
+      trimsRows: trimsRowsRef.current,
+      supplierProfiles: supplierProfilesRef.current,
+      fabricRows: fabricRowsRef.current,
+      millProfiles: millProfilesRef.current,
+      testReportRows: testReportRowsRef.current,
+      testReportExtraCols: testReportExtraColsRef.current,
+      fabricBulk: fabricBulkRef.current,
+      deletedIds: deletedIdsRef.current,
+      historyEvents: historyEventsRef.current,
+      hasUserChanges: hasUserChangesRef.current,
+      savedAt: Date.now(),
+    };
     try {
       localStorage.setItem(RECEIVER_KEY, payload.fabricBulk.personName || 'Rahat');
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...payload, savedAt: Date.now() }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
-      // Ignore storage quota errors
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({ ...payload, historyEvents: payload.historyEvents.slice(0, 60) })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
     }
   }, []);
 
   useEffect(() => {
-    latestPayloadRef.current = {
-      activePage,
-      activeTestAccount,
-      trimsRows,
-      supplierProfiles,
-      fabricRows,
-      millProfiles,
-      testReportRows,
-      testReportExtraCols,
-      fabricBulk,
-      deletedIds,
-      historyEvents,
-      hasUserChanges,
-    };
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(flushLocalStorageNow, 120);
     return () => {
@@ -1019,17 +1066,29 @@ export default function App() {
 
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') flushLocalStorageNow();
+      if (document.visibilityState === 'hidden') {
+        flushLocalStorageNow();
+        void flushCloudQueueNow();
+      }
     };
-    window.addEventListener('pagehide', flushLocalStorageNow);
+    const handlePageHide = () => {
+      flushLocalStorageNow();
+      void flushCloudQueueNow();
+    };
+    const handleOnline = () => {
+      void flushCloudQueueNow();
+    };
+    window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', flushLocalStorageNow);
+    window.addEventListener('online', handleOnline);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
-      window.removeEventListener('pagehide', flushLocalStorageNow);
+      window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', flushLocalStorageNow);
+      window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [flushLocalStorageNow]);
+  }, [flushLocalStorageNow, flushCloudQueueNow]);
 
   // Derived Datasets & Alerts (with deferred search inputs so typing stays instant)
   const deferredGlobal = useDeferredValue(filters.global);
@@ -1191,7 +1250,7 @@ export default function App() {
     return chips;
   }, [filters, colFilters, activePage]);
 
-  // Helper: sync mill profile when fabric rows change
+  // Helper: sync mill profile when fabric rows change (pure ref-safe outside setState updaters)
   const syncMillsAfterFabricUpdate = useCallback(
     (nextFabricRows: FabricRow[], affectedMills: string[]) => {
       const uniqueMills = Array.from(
@@ -1200,24 +1259,28 @@ export default function App() {
       if (uniqueMills.length === 0) return;
 
       const updatedMillNames: string[] = [];
-      setMillProfiles((prev) => {
-        const next = { ...prev };
-        for (const millName of uniqueMills) {
-          const stats = getMillInhouseStats(nextFabricRows, millName);
-          if (stats.totalRows === 0) continue;
-          const existing = next[millName] || createDefaultProfile('mill');
-          if (stats.allInhouse && stats.latestInhouse) {
+      const prev = millProfilesRef.current;
+      const next = { ...prev };
+      for (const millName of uniqueMills) {
+        const stats = getMillInhouseStats(nextFabricRows, millName);
+        if (stats.totalRows === 0) continue;
+        const existing = next[millName] || createDefaultProfile('mill');
+        if (stats.allInhouse && stats.latestInhouse) {
+          if (existing.inhouseDate !== stats.latestInhouse || !existing.reqMade) {
             next[millName] = { ...existing, inhouseDate: stats.latestInhouse, reqMade: true };
             updatedMillNames.push(millName);
-          } else if (stats.inhouseRows === 0 && existing.inhouseDate !== '') {
-            next[millName] = { ...existing, inhouseDate: '' };
-            updatedMillNames.push(millName);
           }
+        } else if (stats.inhouseRows === 0 && existing.inhouseDate !== '') {
+          next[millName] = { ...existing, inhouseDate: '' };
+          updatedMillNames.push(millName);
         }
-        return updatedMillNames.length > 0 ? next : prev;
-      });
-      for (const mName of updatedMillNames) {
-        queueProfileCloudSync('mill', mName);
+      }
+      if (updatedMillNames.length > 0) {
+        millProfilesRef.current = next;
+        setMillProfiles(next);
+        for (const mName of updatedMillNames) {
+          queueProfileCloudSync('mill', mName);
+        }
       }
     },
     [queueProfileCloudSync]
@@ -1282,16 +1345,16 @@ export default function App() {
         (entityType === 'mill' ? 'Unassigned Mill' : 'Unassigned Supplier');
       if (entityType === 'mill') {
         if (!millProfilesRef.current[key]) {
-          setMillProfiles((prev) =>
-            prev[key] ? prev : { ...prev, [key]: createDefaultProfile('mill') }
-          );
+          const next = { ...millProfilesRef.current, [key]: createDefaultProfile('mill') };
+          millProfilesRef.current = next;
+          setMillProfiles(next);
           queueProfileCloudSync('mill', key);
         }
       } else {
         if (!supplierProfilesRef.current[key]) {
-          setSupplierProfiles((prev) =>
-            prev[key] ? prev : { ...prev, [key]: createDefaultProfile('supplier') }
-          );
+          const next = { ...supplierProfilesRef.current, [key]: createDefaultProfile('supplier') };
+          supplierProfilesRef.current = next;
+          setSupplierProfiles(next);
           queueProfileCloudSync('supplier', key);
         }
       }
@@ -1634,7 +1697,7 @@ export default function App() {
     setSelectedSummaryKeys([]);
   }, []);
 
-  // Fabric Grid Handlers (stable callbacks using functional updaters so unchanged rows don't re-render)
+  // Fabric Grid Handlers (sync refs + pure outside state updates so reloads and mill profiles stay 100% consistent)
   const handleToggleFabricRowSelect = useCallback(
     (rowId: string, checked: boolean) => {
       setSelectedFabricIds((prev) => {
@@ -1649,17 +1712,16 @@ export default function App() {
         const beforeRow = fabricRowsRef.current.find((r) => r.id === rowId);
         let toastText = '';
         let affectedMill = '';
-        setFabricRows((prev) => {
-          const nextRows = prev.map((r) => {
-            if (r.id !== rowId) return r;
-            const filled = autoFillFabricRow(r, bulk, REF_DATE);
-            affectedMill = filled.mill;
-            toastText = `Auto-filled Inhouse (${filled.inhouseDate} · ${filled.receivedBy} · ${filled.receivingQty} ${filled.unitsToBook})`;
-            return filled;
-          });
-          syncMillsAfterFabricUpdate(nextRows, [affectedMill]);
-          return nextRows;
+        const nextRows = fabricRowsRef.current.map((r) => {
+          if (r.id !== rowId) return r;
+          const filled = autoFillFabricRow(r, bulk, REF_DATE);
+          affectedMill = filled.mill;
+          toastText = `Auto-filled Inhouse (${filled.inhouseDate} · ${filled.receivedBy} · ${filled.receivingQty} ${filled.unitsToBook})`;
+          return filled;
         });
+        fabricRowsRef.current = nextRows;
+        setFabricRows(nextRows);
+        syncMillsAfterFabricUpdate(nextRows, [affectedMill]);
         queueFabricCloudSync([rowId]);
         if (beforeRow) {
           recordHistory({
@@ -1690,15 +1752,14 @@ export default function App() {
       const bulk = fabricBulkRef.current;
       if (checked && bulk.autoFillOnCheck && targetSet.size > 0) {
         const affected: string[] = [];
-        setFabricRows((prev) => {
-          const nextRows = prev.map((r) => {
-            if (!targetSet.has(r.id)) return r;
-            affected.push(r.mill);
-            return autoFillFabricRow(r, bulk, REF_DATE);
-          });
-          syncMillsAfterFabricUpdate(nextRows, affected);
-          return nextRows;
+        const nextRows = fabricRowsRef.current.map((r) => {
+          if (!targetSet.has(r.id)) return r;
+          affected.push(r.mill);
+          return autoFillFabricRow(r, bulk, REF_DATE);
         });
+        fabricRowsRef.current = nextRows;
+        setFabricRows(nextRows);
+        syncMillsAfterFabricUpdate(nextRows, affected);
         queueFabricCloudSync(Array.from(targetSet));
         recordHistory({
           section: 'Fabric',
@@ -1734,15 +1795,14 @@ export default function App() {
       const bulk = fabricBulkRef.current;
       if (bulk.autoFillOnCheck && visibleIds.size > 0) {
         const affected: string[] = [];
-        setFabricRows((prev) => {
-          const nextRows = prev.map((r) => {
-            if (!visibleIds.has(r.id)) return r;
-            affected.push(r.mill);
-            return autoFillFabricRow(r, bulk, REF_DATE);
-          });
-          syncMillsAfterFabricUpdate(nextRows, affected);
-          return nextRows;
+        const nextRows = fabricRowsRef.current.map((r) => {
+          if (!visibleIds.has(r.id)) return r;
+          affected.push(r.mill);
+          return autoFillFabricRow(r, bulk, REF_DATE);
         });
+        fabricRowsRef.current = nextRows;
+        setFabricRows(nextRows);
+        syncMillsAfterFabricUpdate(nextRows, affected);
         queueFabricCloudSync(Array.from(visibleIds));
         recordHistory({
           section: 'Fabric',
@@ -1765,15 +1825,14 @@ export default function App() {
     const selSet = new Set(selectedFabricIds);
     const affected: string[] = [];
     const bulk = fabricBulkRef.current;
-    setFabricRows((prev) => {
-      const nextRows = prev.map((r) => {
-        if (!selSet.has(r.id)) return r;
-        affected.push(r.mill);
-        return autoFillFabricRow(r, bulk, REF_DATE);
-      });
-      syncMillsAfterFabricUpdate(nextRows, affected);
-      return nextRows;
+    const nextRows = fabricRowsRef.current.map((r) => {
+      if (!selSet.has(r.id)) return r;
+      affected.push(r.mill);
+      return autoFillFabricRow(r, bulk, REF_DATE);
     });
+    fabricRowsRef.current = nextRows;
+    setFabricRows(nextRows);
+    syncMillsAfterFabricUpdate(nextRows, affected);
     queueFabricCloudSync(Array.from(selSet));
     recordHistory({
       section: 'Fabric',
@@ -1791,15 +1850,14 @@ export default function App() {
     if (selectedFabricIds.length === 0) return;
     const selSet = new Set(selectedFabricIds);
     const affected: string[] = [];
-    setFabricRows((prev) => {
-      const nextRows = prev.map((r) => {
-        if (!selSet.has(r.id)) return r;
-        affected.push(r.mill);
-        return clearFabricRowInhouse(r);
-      });
-      syncMillsAfterFabricUpdate(nextRows, affected);
-      return nextRows;
+    const nextRows = fabricRowsRef.current.map((r) => {
+      if (!selSet.has(r.id)) return r;
+      affected.push(r.mill);
+      return clearFabricRowInhouse(r);
     });
+    fabricRowsRef.current = nextRows;
+    setFabricRows(nextRows);
+    syncMillsAfterFabricUpdate(nextRows, affected);
     queueFabricCloudSync(Array.from(selSet));
     recordHistory({
       section: 'Fabric',
@@ -1817,21 +1875,20 @@ export default function App() {
       let targetLabel = '';
       let targetMill = '';
       let filledMeta = '';
-      setFabricRows((prev) => {
-        const nextRows = prev.map((r) => {
-          if (r.id !== rowId) return r;
-          targetLabel = r.materialCode || r.pc5 || r.id;
-          targetMill = r.mill;
-          if (checked) {
-            const filled = autoFillFabricRow(r, bulk, REF_DATE);
-            filledMeta = `${filled.receivedBy}, ${filled.receivingQuality}`;
-            return filled;
-          }
-          return clearFabricRowInhouse(r);
-        });
-        syncMillsAfterFabricUpdate(nextRows, [targetMill]);
-        return nextRows;
+      const nextRows = fabricRowsRef.current.map((r) => {
+        if (r.id !== rowId) return r;
+        targetLabel = r.materialCode || r.pc5 || r.id;
+        targetMill = r.mill;
+        if (checked) {
+          const filled = autoFillFabricRow(r, bulk, REF_DATE);
+          filledMeta = `${filled.receivedBy}, ${filled.receivingQuality}`;
+          return filled;
+        }
+        return clearFabricRowInhouse(r);
       });
+      fabricRowsRef.current = nextRows;
+      setFabricRows(nextRows);
+      syncMillsAfterFabricUpdate(nextRows, [targetMill]);
       queueFabricCloudSync([rowId]);
       const rowTarget = beforeRow
         ? `${beforeRow.mill || 'Mill'} · ${beforeRow.materialCode || beforeRow.pc5 || rowId}`
@@ -1855,34 +1912,59 @@ export default function App() {
       const bulk = fabricBulkRef.current;
       const prevRow = fabricRowsRef.current.find((r) => r.id === rowId);
       const beforeStr = prevRow ? String(prevRow[field] ?? '') : '';
-      const afterStr = String(value ?? '');
-      const shouldSyncMill = ['inhouseDate', 'receivingQty', 'bookingQty', 'mill'].includes(
+      const normalizedVal =
+        field === 'readyDate' || field === 'inhouseDate'
+          ? ((normalizeIsoDateInput(value) || String(value || '')) as FabricRow[K])
+          : value;
+      const afterStr = String(normalizedVal ?? '');
+      const shouldSyncMill = ['inhouseDate', 'readyDate', 'receivingQty', 'bookingQty', 'mill'].includes(
         String(field)
       );
-      setFabricRows((prev) => {
-        const affectedMills: string[] = [];
-        const nextRows = prev.map((r) => {
-          if (r.id !== rowId) return r;
-          affectedMills.push(r.mill);
-          const updated: FabricRow = { ...r, [field]: value };
-          if (field === 'inhouseDate' && value) {
-            if (!updated.receivedBy) updated.receivedBy = bulk.personName || ownerNameRef.current.trim() || 'Rahat';
-            if (updated.receivingQty === '' || updated.receivingQty === null) {
-              updated.receivingQty = updated.bookingQty;
-            }
-            if (!updated.receivingQuality || updated.receivingQuality === 'Pending QC') {
-              updated.receivingQuality = bulk.quality || 'Pass / OK';
-            }
-            updated.rowColor = 'green';
+      const affectedMills: string[] = [];
+      const nextRows = fabricRowsRef.current.map((r) => {
+        if (r.id !== rowId) return r;
+        affectedMills.push(r.mill);
+        const updated: FabricRow = { ...r, [field]: normalizedVal };
+        if (field === 'inhouseDate' && normalizedVal) {
+          if (!updated.receivedBy) updated.receivedBy = bulk.personName || ownerNameRef.current.trim() || 'Rahat';
+          if (updated.receivingQty === '' || updated.receivingQty === null) {
+            updated.receivingQty = updated.bookingQty;
           }
-          if (field === 'mill' && typeof value === 'string') {
-            affectedMills.push(value);
+          if (!updated.receivingQuality || updated.receivingQuality === 'Pending QC') {
+            updated.receivingQuality = bulk.quality || 'Pass / OK';
           }
-          return updated;
-        });
-        if (shouldSyncMill) syncMillsAfterFabricUpdate(nextRows, affectedMills);
-        return nextRows;
+          updated.rowColor = 'green';
+        }
+        if (field === 'mill' && typeof normalizedVal === 'string') {
+          affectedMills.push(normalizedVal);
+        }
+        return updated;
       });
+      fabricRowsRef.current = nextRows;
+      setFabricRows(nextRows);
+
+      if (field === 'readyDate' && prevRow?.mill) {
+        const cleanMill = prevRow.mill.trim();
+        const isMulti = multiSliceEntityKeys.has(`mill::${cleanMill}`);
+        const targetKey =
+          isMulti && prevRow.season && prevRow.buyer
+            ? makeSliceProfileKey(cleanMill, prevRow.season, prevRow.buyer)
+            : cleanMill;
+        const base =
+          millProfilesRef.current[targetKey] ||
+          millProfilesRef.current[cleanMill] ||
+          createDefaultProfile('mill');
+        const nextMillMap = {
+          ...millProfilesRef.current,
+          [targetKey]: { ...base, actReadyDate: afterStr },
+        };
+        millProfilesRef.current = nextMillMap;
+        setMillProfiles(nextMillMap);
+        queueProfileCloudSync('mill', targetKey);
+      } else if (shouldSyncMill) {
+        syncMillsAfterFabricUpdate(nextRows, affectedMills);
+      }
+
       queueFabricCloudSync([rowId]);
       if (beforeStr !== afterStr) {
         const rowTarget = prevRow
@@ -1890,7 +1972,7 @@ export default function App() {
           : rowId;
         recordHistory({
           section: 'Fabric',
-          action: field === 'inhouseDate' && Boolean(value) ? 'Inhouse' : 'Edited',
+          action: field === 'inhouseDate' && Boolean(normalizedVal) ? 'Inhouse' : 'Edited',
           target: rowTarget,
           fieldLabel: String(field),
           beforeValue: beforeStr,
@@ -1899,7 +1981,13 @@ export default function App() {
         });
       }
     },
-    [queueFabricCloudSync, syncMillsAfterFabricUpdate, recordHistory]
+    [
+      multiSliceEntityKeys,
+      queueFabricCloudSync,
+      queueProfileCloudSync,
+      syncMillsAfterFabricUpdate,
+      recordHistory,
+    ]
   );
 
   const handleCycleFabricFlag = useCallback(
@@ -1907,9 +1995,11 @@ export default function App() {
       const order: RowColor[] = ['default', 'green', 'red'];
       const prevRow = fabricRowsRef.current.find((r) => r.id === rowId);
       const nextColor = prevRow ? order[(order.indexOf(prevRow.rowColor) + 1) % 3] : 'green';
-      setFabricRows((prev) =>
-        prev.map((r) => (r.id === rowId ? { ...r, rowColor: nextColor } : r))
+      const nextRows = fabricRowsRef.current.map((r) =>
+        r.id === rowId ? { ...r, rowColor: nextColor } : r
       );
+      fabricRowsRef.current = nextRows;
+      setFabricRows(nextRows);
       queueFabricCloudSync([rowId]);
       if (prevRow) {
         recordHistory({
@@ -1950,11 +2040,13 @@ export default function App() {
         receivingQty: '',
         receivingQuality: 'Pending QC',
       };
-      setFabricRows((prev) => [newRow, ...prev]);
+      const nextRows = [newRow, ...fabricRowsRef.current];
+      fabricRowsRef.current = nextRows;
+      setFabricRows(nextRows);
       if (!millProfilesRef.current[mill]) {
-        setMillProfiles((prev) =>
-          prev[mill] ? prev : { ...prev, [mill]: createDefaultProfile('mill') }
-        );
+        const nextMills = { ...millProfilesRef.current, [mill]: createDefaultProfile('mill') };
+        millProfilesRef.current = nextMills;
+        setMillProfiles(nextMills);
         queueProfileCloudSync('mill', mill);
       }
       queueFabricCloudSync([newRow.id]);
@@ -2002,11 +2094,13 @@ export default function App() {
         receivingQty: '',
         receivingQuality: 'Pending QC',
       };
-      setFabricRows((prev) => [newRow, ...prev]);
+      const nextRows = [newRow, ...fabricRowsRef.current];
+      fabricRowsRef.current = nextRows;
+      setFabricRows(nextRows);
       if (!millProfilesRef.current[mill]) {
-        setMillProfiles((prev) =>
-          prev[mill] ? prev : { ...prev, [mill]: createDefaultProfile('mill') }
-        );
+        const nextMills = { ...millProfilesRef.current, [mill]: createDefaultProfile('mill') };
+        millProfilesRef.current = nextMills;
+        setMillProfiles(nextMills);
         queueProfileCloudSync('mill', mill);
       }
       queueFabricCloudSync([newRow.id]);
@@ -2024,12 +2118,10 @@ export default function App() {
   const handleDeleteFabricRow = useCallback(
     (rowId: string) => {
       const targetRow = fabricRowsRef.current.find((r) => r.id === rowId);
-      setFabricRows((prev) => {
-        const target = prev.find((r) => r.id === rowId);
-        const nextRows = prev.filter((r) => r.id !== rowId);
-        if (target) syncMillsAfterFabricUpdate(nextRows, [target.mill]);
-        return nextRows;
-      });
+      const nextRows = fabricRowsRef.current.filter((r) => r.id !== rowId);
+      fabricRowsRef.current = nextRows;
+      setFabricRows(nextRows);
+      if (targetRow) syncMillsAfterFabricUpdate(nextRows, [targetRow.mill]);
       setSelectedFabricIds((prev) => prev.filter((id) => id !== rowId));
       addDeletedTombstones('fabric', [rowId]);
       pendingCloudQueueRef.current.fabricIds.delete(rowId);
@@ -2056,17 +2148,18 @@ export default function App() {
     (ids: string[]) => {
       if (ids.length === 0) return;
       const targetSet = new Set(ids);
-      const deletedSnapshot = removeIdsFromRows(fabricRowsRef.current, targetSet).deleted;
-      setFabricRows((prev) => {
-        const { remaining, deleted } = removeIdsFromRows(prev, targetSet);
-        if (deleted.length > 0) {
-          syncMillsAfterFabricUpdate(
-            remaining,
-            deleted.map((r) => r.mill)
-          );
-        }
-        return remaining;
-      });
+      const { remaining, deleted: deletedSnapshot } = removeIdsFromRows(
+        fabricRowsRef.current,
+        targetSet
+      );
+      fabricRowsRef.current = remaining;
+      setFabricRows(remaining);
+      if (deletedSnapshot.length > 0) {
+        syncMillsAfterFabricUpdate(
+          remaining,
+          deletedSnapshot.map((r) => r.mill)
+        );
+      }
 
       setSelectedFabricIds((prev) => prev.filter((id) => !targetSet.has(id)));
       addDeletedTombstones('fabric', ids);
@@ -2099,16 +2192,15 @@ export default function App() {
             onAction: () => {
               const restoredIds = deletedSnapshot.map((r) => r.id);
               clearDeletedTombstones('fabric', restoredIds);
-              setFabricRows((prev) => {
-                const existingIds = new Set(prev.map((r) => r.id));
-                const restored = deletedSnapshot.filter((r) => !existingIds.has(r.id));
-                const nextRows = [...restored, ...prev];
-                syncMillsAfterFabricUpdate(
-                  nextRows,
-                  restored.map((r) => r.mill)
-                );
-                return nextRows;
-              });
+              const existingIds = new Set(fabricRowsRef.current.map((r) => r.id));
+              const restored = deletedSnapshot.filter((r) => !existingIds.has(r.id));
+              const nextRows = [...restored, ...fabricRowsRef.current];
+              fabricRowsRef.current = nextRows;
+              setFabricRows(nextRows);
+              syncMillsAfterFabricUpdate(
+                nextRows,
+                restored.map((r) => r.mill)
+              );
               queueFabricCloudSync(restoredIds);
               recordHistory({
                 section: 'Fabric',
@@ -2146,20 +2238,24 @@ export default function App() {
     <K extends keyof TrimsRow>(rowId: string, field: K, value: TrimsRow[K]) => {
       const prevRow = trimsRowsRef.current.find((r) => r.id === rowId);
       const beforeStr = prevRow ? String(prevRow[field] ?? '') : '';
-      const afterStr = String(value ?? '');
-      setTrimsRows((prev) =>
-        prev.map((r) => {
-          if (r.id !== rowId) return r;
-          const updated: TrimsRow = { ...r, [field]: value };
-          if (field === 'gmtsQty' || field === 'qtyPerGmts') {
-            updated.qty = calculateTrimsQty(
-              Number(updated.gmtsQty) || 0,
-              Number(updated.qtyPerGmts) || 0
-            );
-          }
-          return updated;
-        })
-      );
+      const normalizedVal =
+        field === 'bookingDate'
+          ? ((normalizeIsoDateInput(value) || String(value || '')) as TrimsRow[K])
+          : value;
+      const afterStr = String(normalizedVal ?? '');
+      const nextRows = trimsRowsRef.current.map((r) => {
+        if (r.id !== rowId) return r;
+        const updated: TrimsRow = { ...r, [field]: normalizedVal };
+        if (field === 'gmtsQty' || field === 'qtyPerGmts') {
+          updated.qty = calculateTrimsQty(
+            Number(updated.gmtsQty) || 0,
+            Number(updated.qtyPerGmts) || 0
+          );
+        }
+        return updated;
+      });
+      trimsRowsRef.current = nextRows;
+      setTrimsRows(nextRows);
       queueTrimsCloudSync([rowId]);
       if (beforeStr !== afterStr) {
         const rowTarget = prevRow
@@ -2179,14 +2275,39 @@ export default function App() {
     [queueTrimsCloudSync, recordHistory]
   );
 
+  const handleBulkUpdateTrims = useCallback(
+    (ids: string[], patch: Partial<TrimsRow>) => {
+      if (ids.length === 0) return;
+      const targetSet = new Set(ids);
+      const nextRows = trimsRowsRef.current.map((r) =>
+        targetSet.has(r.id) ? { ...r, ...patch } : r
+      );
+      trimsRowsRef.current = nextRows;
+      setTrimsRows(nextRows);
+      queueTrimsCloudSync(ids);
+      recordHistory({
+        section: 'Trims',
+        action: 'Bulk Edit',
+        target: `${ids.length} trim items`,
+        details: Object.entries(patch)
+          .map(([k, v]) => `${k}: ${String(v || '—')}`)
+          .join(', '),
+      });
+      showToast(`Updated ${ids.length} trim item${ids.length === 1 ? '' : 's'}`, 'success');
+    },
+    [queueTrimsCloudSync, recordHistory, showToast]
+  );
+
   const handleCycleTrimsFlag = useCallback(
     (rowId: string) => {
       const order: RowColor[] = ['default', 'green', 'red'];
       const prevRow = trimsRowsRef.current.find((r) => r.id === rowId);
       const nextColor = prevRow ? order[(order.indexOf(prevRow.rowColor) + 1) % 3] : 'green';
-      setTrimsRows((prev) =>
-        prev.map((r) => (r.id === rowId ? { ...r, rowColor: nextColor } : r))
+      const nextRows = trimsRowsRef.current.map((r) =>
+        r.id === rowId ? { ...r, rowColor: nextColor } : r
       );
+      trimsRowsRef.current = nextRows;
+      setTrimsRows(nextRows);
       queueTrimsCloudSync([rowId]);
       if (prevRow) {
         recordHistory({
@@ -2226,11 +2347,16 @@ export default function App() {
         storeComments: '',
         bookingDate: REF_DATE,
       };
-      setTrimsRows((prev) => [newRow, ...prev]);
+      const nextRows = [newRow, ...trimsRowsRef.current];
+      trimsRowsRef.current = nextRows;
+      setTrimsRows(nextRows);
       if (!supplierProfilesRef.current[supplier]) {
-        setSupplierProfiles((prev) =>
-          prev[supplier] ? prev : { ...prev, [supplier]: createDefaultProfile('supplier') }
-        );
+        const nextSups = {
+          ...supplierProfilesRef.current,
+          [supplier]: createDefaultProfile('supplier'),
+        };
+        supplierProfilesRef.current = nextSups;
+        setSupplierProfiles(nextSups);
         queueProfileCloudSync('supplier', supplier);
       }
       queueTrimsCloudSync([newRow.id]);
@@ -2277,11 +2403,16 @@ export default function App() {
         storeComments: '',
         bookingDate: REF_DATE,
       };
-      setTrimsRows((prev) => [newRow, ...prev]);
+      const nextRows = [newRow, ...trimsRowsRef.current];
+      trimsRowsRef.current = nextRows;
+      setTrimsRows(nextRows);
       if (!supplierProfilesRef.current[supplier]) {
-        setSupplierProfiles((prev) =>
-          prev[supplier] ? prev : { ...prev, [supplier]: createDefaultProfile('supplier') }
-        );
+        const nextSups = {
+          ...supplierProfilesRef.current,
+          [supplier]: createDefaultProfile('supplier'),
+        };
+        supplierProfilesRef.current = nextSups;
+        setSupplierProfiles(nextSups);
         queueProfileCloudSync('supplier', supplier);
       }
       queueTrimsCloudSync([newRow.id]);
@@ -2315,7 +2446,9 @@ export default function App() {
   const handleDeleteTrimsRow = useCallback(
     (rowId: string) => {
       const targetRow = trimsRowsRef.current.find((r) => r.id === rowId);
-      setTrimsRows((prev) => prev.filter((r) => r.id !== rowId));
+      const nextRows = trimsRowsRef.current.filter((r) => r.id !== rowId);
+      trimsRowsRef.current = nextRows;
+      setTrimsRows(nextRows);
       setSelectedTrimsIds((prev) => prev.filter((id) => id !== rowId));
       addDeletedTombstones('trims', [rowId]);
       pendingCloudQueueRef.current.trimsIds.delete(rowId);
@@ -2342,8 +2475,12 @@ export default function App() {
     (ids: string[]) => {
       if (ids.length === 0) return;
       const targetSet = new Set(ids);
-      const deletedSnapshot = removeIdsFromRows(trimsRowsRef.current, targetSet).deleted;
-      setTrimsRows((prev) => removeIdsFromRows(prev, targetSet).remaining);
+      const { remaining, deleted: deletedSnapshot } = removeIdsFromRows(
+        trimsRowsRef.current,
+        targetSet
+      );
+      trimsRowsRef.current = remaining;
+      setTrimsRows(remaining);
       setSelectedTrimsIds((prev) => prev.filter((id) => !targetSet.has(id)));
       addDeletedTombstones('trims', ids);
       for (const id of targetSet) {
@@ -2375,11 +2512,11 @@ export default function App() {
             onAction: () => {
               const restoredIds = deletedSnapshot.map((r) => r.id);
               clearDeletedTombstones('trims', restoredIds);
-              setTrimsRows((prev) => {
-                const existingIds = new Set(prev.map((r) => r.id));
-                const restored = deletedSnapshot.filter((r) => !existingIds.has(r.id));
-                return [...restored, ...prev];
-              });
+              const existingIds = new Set(trimsRowsRef.current.map((r) => r.id));
+              const restored = deletedSnapshot.filter((r) => !existingIds.has(r.id));
+              const nextRows = [...restored, ...trimsRowsRef.current];
+              trimsRowsRef.current = nextRows;
+              setTrimsRows(nextRows);
               queueTrimsCloudSync(restoredIds);
               recordHistory({
                 section: 'Trims',
@@ -2418,9 +2555,11 @@ export default function App() {
       const prevRow = testReportRowsRef.current.find((r) => r.id === rowId);
       const beforeStr = prevRow ? String(prevRow[field] ?? '') : '';
       const afterStr = String(value ?? '');
-      setTestReportRows((prev) =>
-        prev.map((r) => (r.id === rowId ? applyTestReportCellUpdate(r, field, value, today) : r))
+      const nextRows = testReportRowsRef.current.map((r) =>
+        r.id === rowId ? applyTestReportCellUpdate(r, field, value, today) : r
       );
+      testReportRowsRef.current = nextRows;
+      setTestReportRows(nextRows);
       queueTestReportCloudSync([rowId]);
       if (beforeStr !== afterStr) {
         const rowTarget = prevRow
@@ -2443,17 +2582,45 @@ export default function App() {
     [queueTestReportCloudSync, recordHistory, showToast]
   );
 
+  const handleBulkUpdateTestReports = useCallback(
+    (ids: string[], patch: Partial<TestReportRow>) => {
+      if (ids.length === 0) return;
+      const today = getTodayIsoDate();
+      const targetSet = new Set(ids);
+      const entries = Object.entries(patch) as Array<[keyof TestReportRow, TestReportRow[keyof TestReportRow]]>;
+      const nextRows = testReportRowsRef.current.map((r) => {
+        if (!targetSet.has(r.id)) return r;
+        let curr = r;
+        for (const [k, v] of entries) {
+          curr = applyTestReportCellUpdate(curr, k, v, today);
+        }
+        return curr;
+      });
+      testReportRowsRef.current = nextRows;
+      setTestReportRows(nextRows);
+      queueTestReportCloudSync(ids);
+      recordHistory({
+        section: 'Test Reports',
+        action: 'Bulk Edit',
+        target: `${ids.length} test reports`,
+        details: entries.map(([k, v]) => `${String(k)}: ${String(v || '—')}`).join(', '),
+      });
+      showToast(`Updated ${ids.length} test report${ids.length === 1 ? '' : 's'}`, 'success');
+    },
+    [queueTestReportCloudSync, recordHistory, showToast]
+  );
+
   const handleUpdateTestReportExtraCell = useCallback(
     (rowId: string, colName: string, value: string) => {
       const prevRow = testReportRowsRef.current.find((r) => r.id === rowId);
       const beforeStr = String(prevRow?.extraFields?.[colName] ?? '');
-      setTestReportRows((prev) =>
-        prev.map((r) =>
-          r.id === rowId
-            ? { ...r, extraFields: { ...(r.extraFields || {}), [colName]: value } }
-            : r
-        )
+      const nextRows = testReportRowsRef.current.map((r) =>
+        r.id === rowId
+          ? { ...r, extraFields: { ...(r.extraFields || {}), [colName]: value } }
+          : r
       );
+      testReportRowsRef.current = nextRows;
+      setTestReportRows(nextRows);
       queueTestReportCloudSync([rowId]);
       if (beforeStr !== value) {
         const rowTarget = prevRow
@@ -2478,9 +2645,11 @@ export default function App() {
       const order: RowColor[] = ['default', 'green', 'red'];
       const prevRow = testReportRowsRef.current.find((r) => r.id === rowId);
       const nextColor = prevRow ? order[(order.indexOf(prevRow.rowColor) + 1) % 3] : 'green';
-      setTestReportRows((prev) =>
-        prev.map((r) => (r.id === rowId ? { ...r, rowColor: nextColor } : r))
+      const nextRows = testReportRowsRef.current.map((r) =>
+        r.id === rowId ? { ...r, rowColor: nextColor } : r
       );
+      testReportRowsRef.current = nextRows;
+      setTestReportRows(nextRows);
       queueTestReportCloudSync([rowId]);
       if (prevRow) {
         recordHistory({
@@ -2526,7 +2695,9 @@ export default function App() {
         fabricTestResult: '',
         fabricReportRemarks: '',
       };
-      setTestReportRows((prev) => [newRow, ...prev]);
+      const nextRows = [newRow, ...testReportRowsRef.current];
+      testReportRowsRef.current = nextRows;
+      setTestReportRows(nextRows);
       queueTestReportCloudSync([newRow.id]);
       recordHistory({
         section: 'Test Reports',
@@ -2570,7 +2741,9 @@ export default function App() {
   const handleDeleteTestReportRow = useCallback(
     (rowId: string) => {
       const targetRow = testReportRowsRef.current.find((r) => r.id === rowId);
-      setTestReportRows((prev) => prev.filter((r) => r.id !== rowId));
+      const nextRows = testReportRowsRef.current.filter((r) => r.id !== rowId);
+      testReportRowsRef.current = nextRows;
+      setTestReportRows(nextRows);
       setSelectedTestReportIds((prev) => prev.filter((id) => id !== rowId));
       addDeletedTombstones('testReports', [rowId]);
       pendingCloudQueueRef.current.testReportIds.delete(rowId);
@@ -2595,8 +2768,12 @@ export default function App() {
     (ids: string[]) => {
       if (ids.length === 0) return;
       const targetSet = new Set(ids);
-      const deletedSnapshot = removeIdsFromRows(testReportRowsRef.current, targetSet).deleted;
-      setTestReportRows((prev) => removeIdsFromRows(prev, targetSet).remaining);
+      const { remaining, deleted: deletedSnapshot } = removeIdsFromRows(
+        testReportRowsRef.current,
+        targetSet
+      );
+      testReportRowsRef.current = remaining;
+      setTestReportRows(remaining);
       setSelectedTestReportIds((prev) => prev.filter((id) => !targetSet.has(id)));
       addDeletedTombstones('testReports', ids);
       for (const id of targetSet) {
@@ -2625,11 +2802,11 @@ export default function App() {
             onAction: () => {
               const restoredIds = deletedSnapshot.map((r) => r.id);
               clearDeletedTombstones('testReports', restoredIds);
-              setTestReportRows((prev) => {
-                const existingIds = new Set(prev.map((r) => r.id));
-                const restored = deletedSnapshot.filter((r) => !existingIds.has(r.id));
-                return [...restored, ...prev];
-              });
+              const existingIds = new Set(testReportRowsRef.current.map((r) => r.id));
+              const restored = deletedSnapshot.filter((r) => !existingIds.has(r.id));
+              const nextRows = [...restored, ...testReportRowsRef.current];
+              testReportRowsRef.current = nextRows;
+              setTestReportRows(nextRows);
               queueTestReportCloudSync(restoredIds);
               recordHistory({
                 section: 'Test Reports',
@@ -2698,27 +2875,26 @@ export default function App() {
         }
       }
 
-      setTestReportRows((prev) => {
-        if (mergeMode === 'replace') {
-          const kept = prev.filter((r) => !replacedSet.has(r.account));
-          return [...extracted.rows, ...kept];
-        }
-        return [...extracted.rows, ...prev];
-      });
+      const nextTestRows =
+        mergeMode === 'replace'
+          ? [...extracted.rows, ...testReportRowsRef.current.filter((r) => !replacedSet.has(r.account))]
+          : [...extracted.rows, ...testReportRowsRef.current];
+      testReportRowsRef.current = nextTestRows;
+      setTestReportRows(nextTestRows);
 
-      setTestReportExtraCols((prev) => {
-        const next: Record<TestReportAccount, string[]> = { ...prev };
-        for (const acct of importedAccounts) {
-          const incomingCols = extracted.extraColumnsByAccount[acct] || [];
-          next[acct] =
-            mergeMode === 'replace'
-              ? incomingCols
-              : Array.from(new Set([...(prev[acct] || []), ...incomingCols]));
-        }
-        return next;
-      });
+      const nextExtraCols: Record<TestReportAccount, string[]> = { ...testReportExtraColsRef.current };
+      for (const acct of importedAccounts) {
+        const incomingCols = extracted.extraColumnsByAccount[acct] || [];
+        nextExtraCols[acct] =
+          mergeMode === 'replace'
+            ? incomingCols
+            : Array.from(new Set([...(testReportExtraColsRef.current[acct] || []), ...incomingCols]));
+      }
+      testReportExtraColsRef.current = nextExtraCols;
+      setTestReportExtraCols(nextExtraCols);
 
       if (importedAccounts.length === 1) {
+        activeTestAccountRef.current = importedAccounts[0];
         setActiveTestAccount(importedAccounts[0]);
       }
 
@@ -2762,21 +2938,32 @@ export default function App() {
     });
   };
 
-  // Attachments
+  // Attachments (persisted in localStorage & scoped per season/buyer slice when multi-slice)
   const handleUploadAttachment = async (
     entityType: EntityType,
     entityName: string,
     fieldName: 'ttFileName' | 'packingListName',
-    file: File
+    file: File,
+    season?: string,
+    buyer?: string
   ) => {
     try {
       const dataUrl = await readAsDataURL(file);
-      const storeKey = `${entityType}_${entityName}_${fieldName}`;
-      setAttachments((prev) => ({
-        ...prev,
+      const isMulti = multiSliceEntityKeys.has(`${entityType}::${entityName.trim()}`);
+      const storeKey = makeAttachmentStorageKey(
+        `${entityType}_${entityName}`,
+        fieldName,
+        isMulti ? season : undefined,
+        isMulti ? buyer : undefined
+      );
+      const next = {
+        ...attachmentsRef.current,
         [storeKey]: { name: file.name, type: file.type, dataUrl },
-      }));
-      updateEntityProfileField(entityType, entityName, fieldName, file.name);
+      };
+      attachmentsRef.current = next;
+      setAttachments(next);
+      savePersistedAttachments(next);
+      updateEntityProfileField(entityType, entityName, fieldName, file.name, season, buyer);
       showToast(`Uploaded ${file.name}`, 'success');
     } catch {
       showToast('Failed to read attachment file', 'error');
@@ -2786,42 +2973,68 @@ export default function App() {
   const handleRemoveAttachment = (
     entityType: EntityType,
     entityName: string,
-    fieldName: 'ttFileName' | 'packingListName'
+    fieldName: 'ttFileName' | 'packingListName',
+    season?: string,
+    buyer?: string
   ) => {
-    const storeKey = `${entityType}_${entityName}_${fieldName}`;
-    setAttachments((prev) => {
-      const next = { ...prev };
-      delete next[storeKey];
-      return next;
-    });
-    updateEntityProfileField(entityType, entityName, fieldName, '');
+    const isMulti = multiSliceEntityKeys.has(`${entityType}::${entityName.trim()}`);
+    const storeKey = makeAttachmentStorageKey(
+      `${entityType}_${entityName}`,
+      fieldName,
+      isMulti ? season : undefined,
+      isMulti ? buyer : undefined
+    );
+    const next = { ...attachmentsRef.current };
+    delete next[storeKey];
+    if (!isMulti) {
+      delete next[`${entityType}_${entityName}::${fieldName}`];
+    }
+    attachmentsRef.current = next;
+    setAttachments(next);
+    savePersistedAttachments(next);
+    updateEntityProfileField(entityType, entityName, fieldName, '', season, buyer);
     showToast('File removed');
   };
 
   const handlePreviewAttachment = (
     entityType: EntityType,
     entityName: string,
-    fieldName: 'ttFileName' | 'packingListName'
+    fieldName: 'ttFileName' | 'packingListName',
+    season?: string,
+    buyer?: string
   ) => {
     const profile = getProfileOrDefault(
       entityType === 'mill' ? millProfiles : supplierProfiles,
       entityType,
-      entityName
+      entityName,
+      season,
+      buyer
     );
     const fileName = profile[fieldName];
-    const storeKey = `${entityType}_${entityName}_${fieldName}`;
+    const blob = resolveAttachmentFromStore(
+      attachmentsRef.current,
+      `${entityType}_${entityName}`,
+      fieldName,
+      season,
+      buyer
+    );
     setPreviewState({
       open: true,
       title: `${entityName} — ${fileName}`,
       fileName,
-      blob: attachments[storeKey] || null,
+      blob: blob || null,
     });
   };
 
   // PI Analyzer
   const handleLoadSamplePi = () => {
     if (rightPanel.entityType === 'mill') {
-      const rows = fabricRows.filter((r) => r.mill === rightPanel.entityName);
+      const rows = fabricRows.filter(
+        (r) =>
+          r.mill === rightPanel.entityName &&
+          (!rightPanel.season || r.season === rightPanel.season) &&
+          (!rightPanel.buyer || r.buyer === rightPanel.buyer)
+      );
       const items: ParsedPiItem[] = rows.map((r) => {
         const up = 3.25;
         const q = Number(r.bookingQty) || 1000;
@@ -2836,7 +3049,12 @@ export default function App() {
       setParsedPiItems(items);
       showToast(`Parsed ${items.length} PI items for ${rightPanel.entityName}`, 'success');
     } else {
-      const rows = trimsRows.filter((r) => r.supplier === rightPanel.entityName);
+      const rows = trimsRows.filter(
+        (r) =>
+          r.supplier === rightPanel.entityName &&
+          (!rightPanel.season || r.season === rightPanel.season) &&
+          (!rightPanel.buyer || r.buyer === rightPanel.buyer)
+      );
       const items: ParsedPiItem[] = rows.map((r) => {
         const up = 0.42;
         const q = Number(r.actBookingQty) || 1000;
@@ -2893,45 +3111,59 @@ export default function App() {
 
   const handleSyncParsedPi = () => {
     const total = Math.round(parsedPiItems.reduce((s, it) => s + (Number(it.lineValue) || 0), 0) * 100) / 100;
-    const setter = rightPanel.entityType === 'mill' ? setMillProfiles : setSupplierProfiles;
-    setter((prev) => {
-      const base = prev[rightPanel.entityName] || createDefaultProfile(rightPanel.entityType);
-      return {
-        ...prev,
-        [rightPanel.entityName]: { ...base, piValue: total, piStatus: 'Checked' },
-      };
-    });
-    queueProfileCloudSync(rightPanel.entityType, rightPanel.entityName);
+    handleUpdateProfileFieldsForTargets(
+      [
+        {
+          entityType: rightPanel.entityType,
+          name: rightPanel.entityName,
+          season: rightPanel.season,
+          buyer: rightPanel.buyer,
+        },
+      ],
+      { piValue: total, piStatus: 'Checked' }
+    );
 
     if (rightPanel.entityType === 'mill') {
       const changedIds: string[] = [];
-      setFabricRows((prev) =>
-        prev.map((r) => {
-          if (r.mill !== rightPanel.entityName) return r;
-          const hit = parsedPiItems.find(
-            (it) => it.itemCode === r.materialCode || it.itemCode === r.pc5
-          );
-          if (hit && hit.qty) {
-            changedIds.push(r.id);
-            return { ...r, bookingQty: hit.qty };
-          }
+      const nextRows = fabricRowsRef.current.map((r) => {
+        if (
+          r.mill !== rightPanel.entityName ||
+          (rightPanel.season && r.season !== rightPanel.season) ||
+          (rightPanel.buyer && r.buyer !== rightPanel.buyer)
+        ) {
           return r;
-        })
-      );
+        }
+        const hit = parsedPiItems.find(
+          (it) => it.itemCode === r.materialCode || it.itemCode === r.pc5
+        );
+        if (hit && hit.qty) {
+          changedIds.push(r.id);
+          return { ...r, bookingQty: hit.qty };
+        }
+        return r;
+      });
+      fabricRowsRef.current = nextRows;
+      setFabricRows(nextRows);
       if (changedIds.length > 0) queueFabricCloudSync(changedIds);
     } else {
       const changedIds: string[] = [];
-      setTrimsRows((prev) =>
-        prev.map((r) => {
-          if (r.supplier !== rightPanel.entityName) return r;
-          const hit = parsedPiItems.find((it) => it.itemCode === r.itemCode);
-          if (hit && hit.qty) {
-            changedIds.push(r.id);
-            return { ...r, actBookingQty: hit.qty };
-          }
+      const nextRows = trimsRowsRef.current.map((r) => {
+        if (
+          r.supplier !== rightPanel.entityName ||
+          (rightPanel.season && r.season !== rightPanel.season) ||
+          (rightPanel.buyer && r.buyer !== rightPanel.buyer)
+        ) {
           return r;
-        })
-      );
+        }
+        const hit = parsedPiItems.find((it) => it.itemCode === r.itemCode);
+        if (hit && hit.qty) {
+          changedIds.push(r.id);
+          return { ...r, actBookingQty: hit.qty };
+        }
+        return r;
+      });
+      trimsRowsRef.current = nextRows;
+      setTrimsRows(nextRows);
       if (changedIds.length > 0) queueTrimsCloudSync(changedIds);
     }
 
@@ -3048,17 +3280,21 @@ export default function App() {
         }
       }
       const createdMills: string[] = [];
-      setMillProfiles((prev) => {
-        const next = { ...prev };
-        for (const row of mapped) {
-          if (row.mill && !next[row.mill]) {
-            next[row.mill] = createDefaultProfile('mill');
-            createdMills.push(row.mill);
-          }
+      const nextMills = { ...millProfilesRef.current };
+      for (const row of mapped) {
+        if (row.mill && !nextMills[row.mill]) {
+          nextMills[row.mill] = createDefaultProfile('mill');
+          createdMills.push(row.mill);
         }
-        return createdMills.length > 0 ? next : prev;
-      });
-      setFabricRows((prev) => (mergeMode === 'replace' ? mapped : [...mapped, ...prev]));
+      }
+      if (createdMills.length > 0) {
+        millProfilesRef.current = nextMills;
+        setMillProfiles(nextMills);
+      }
+      const nextFabric = mergeMode === 'replace' ? mapped : [...mapped, ...fabricRowsRef.current];
+      fabricRowsRef.current = nextFabric;
+      setFabricRows(nextFabric);
+      activePageRef.current = 'fabric';
       setActivePage('fabric');
       queueFabricCloudSync(mapped.map((r) => r.id));
       for (const m of createdMills) queueProfileCloudSync('mill', m);
@@ -3089,17 +3325,21 @@ export default function App() {
         }
       }
       const createdSuppliers: string[] = [];
-      setSupplierProfiles((prev) => {
-        const next = { ...prev };
-        for (const row of mapped) {
-          if (row.supplier && !next[row.supplier]) {
-            next[row.supplier] = createDefaultProfile('supplier');
-            createdSuppliers.push(row.supplier);
-          }
+      const nextSups = { ...supplierProfilesRef.current };
+      for (const row of mapped) {
+        if (row.supplier && !nextSups[row.supplier]) {
+          nextSups[row.supplier] = createDefaultProfile('supplier');
+          createdSuppliers.push(row.supplier);
         }
-        return createdSuppliers.length > 0 ? next : prev;
-      });
-      setTrimsRows((prev) => (mergeMode === 'replace' ? mapped : [...mapped, ...prev]));
+      }
+      if (createdSuppliers.length > 0) {
+        supplierProfilesRef.current = nextSups;
+        setSupplierProfiles(nextSups);
+      }
+      const nextTrims = mergeMode === 'replace' ? mapped : [...mapped, ...trimsRowsRef.current];
+      trimsRowsRef.current = nextTrims;
+      setTrimsRows(nextTrims);
+      activePageRef.current = 'trims';
       setActivePage('trims');
       queueTrimsCloudSync(mapped.map((r) => r.id));
       for (const s of createdSuppliers) queueProfileCloudSync('supplier', s);
@@ -3401,9 +3641,9 @@ export default function App() {
   const handleToggleNotif = useCallback(() => setNotifOpen((prev) => !prev), []);
   const handleCloseNotif = useCallback(() => setNotifOpen(false), []);
   const handleOpenPanelFromAlert = useCallback(
-    (t: EntityType, name: string, tab: RightPanelTab) => {
+    (t: EntityType, name: string, tab: RightPanelTab, season?: string, buyer?: string) => {
       setNotifOpen(false);
-      openRightPanel(t, name, tab);
+      openRightPanel(t, name, tab, season, buyer);
     },
     [openRightPanel]
   );
@@ -3421,18 +3661,22 @@ export default function App() {
   }, []);
   const handleUpdateFabricBulk = useCallback(
     <K extends keyof FabricBulkSettings>(k: K, v: FabricBulkSettings[K]) => {
-      setFabricBulk((prev) => ({ ...prev, [k]: v }));
+      const next = { ...fabricBulkRef.current, [k]: v };
+      fabricBulkRef.current = next;
+      setFabricBulk(next);
       queueHeaderCloudSync();
     },
     [queueHeaderCloudSync]
   );
   const handleClearFabricSelection = useCallback(() => setSelectedFabricIds([]), []);
   const handleOpenMillPanel = useCallback(
-    (millName: string, tab: RightPanelTab) => openRightPanel('mill', millName, tab),
+    (millName: string, tab: RightPanelTab, season?: string, buyer?: string) =>
+      openRightPanel('mill', millName, tab, season, buyer),
     [openRightPanel]
   );
   const handleOpenSupplierPanel = useCallback(
-    (supName: string, tab: RightPanelTab) => openRightPanel('supplier', supName, tab),
+    (supName: string, tab: RightPanelTab, season?: string, buyer?: string) =>
+      openRightPanel('supplier', supName, tab, season, buyer),
     [openRightPanel]
   );
 
@@ -3517,7 +3761,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex flex-col h-screen select-none p-2 gap-1.5 bg-[#f3f5f8]">
+    <div className="flex flex-col h-[100dvh] select-none p-1.5 sm:p-2 gap-1.5 bg-[#f3f5f8]">
       {/* 1. Compact Floating Liquid Glass Top Bar */}
       <TopBar
         activePage={activePage}
@@ -3659,6 +3903,7 @@ export default function App() {
                     onAddRowForSection={handleAddFabricRowForSection}
                     onDeleteRow={handleDeleteFabricRow}
                     onOpenRightPanel={handleOpenMillPanel}
+                    onUpdateEntityProfileFields={handleUpdateProfileFieldsForTargets}
                     selectedBuyer={filters.buyer}
                     selectedSeason={filters.season}
                     selectedSampling={filters.sampling}
@@ -3685,6 +3930,7 @@ export default function App() {
                     colFilters={colFilters}
                     onColFilterChange={handleColFilterChange}
                     onUpdateCell={handleUpdateTrimsCell}
+                    onBulkUpdateRows={handleBulkUpdateTrims}
                     onCycleFlag={handleCycleTrimsFlag}
                     onAddRowForSupplier={handleAddTrimsRowForSupplier}
                     onAddRowForSection={handleAddTrimsRowForSection}
@@ -3697,6 +3943,7 @@ export default function App() {
                     onDeleteSelected={handleDeleteSelectedTrims}
                     onDeleteAllVisible={handleDeleteAllVisibleTrims}
                     onOpenRightPanel={handleOpenSupplierPanel}
+                    onUpdateEntityProfileFields={handleUpdateProfileFieldsForTargets}
                     selectedBuyer={filters.buyer}
                     selectedSeason={filters.season}
                     selectedSampling={filters.sampling}
@@ -3760,6 +4007,7 @@ export default function App() {
                     colFilters={colFilters}
                     onColFilterChange={handleColFilterChange}
                     onUpdateCell={handleUpdateTestReportCell}
+                    onBulkUpdateRows={handleBulkUpdateTestReports}
                     onUpdateExtraCell={handleUpdateTestReportExtraCell}
                     onCycleFlag={handleCycleTestReportFlag}
                     onAddRow={handleAddTestReportRow}

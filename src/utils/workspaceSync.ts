@@ -16,6 +16,7 @@ import type {
   TestResultOption,
   TrimsRow,
 } from '../types';
+import { normalizeIsoDateInput } from './merchLogic';
 
 export interface DeletedRecordTombstones {
   fabric: string[];
@@ -195,8 +196,8 @@ export function normalizeFabricRow(
     unitsToBook: unitIsNum ? 'YDS' : rawUnit || 'YDS',
     bookingQty: recoveredQty,
     update: cleanStr(raw.update),
-    readyDate: cleanStr(raw.readyDate),
-    inhouseDate: cleanStr(raw.inhouseDate),
+    readyDate: normalizeIsoDateInput(raw.readyDate),
+    inhouseDate: normalizeIsoDateInput(raw.inhouseDate),
     receivedBy: cleanStr(raw.receivedBy),
     receivingQty,
     receivingQuality,
@@ -243,7 +244,7 @@ export function normalizeTrimsRow(
     estBookingQty: cleanFiniteNum(raw.estBookingQty, 0),
     actBookingQty: cleanFiniteNum(raw.actBookingQty, 0),
     storeComments: cleanStr(raw.storeComments),
-    bookingDate: cleanStr(raw.bookingDate),
+    bookingDate: normalizeIsoDateInput(raw.bookingDate),
   };
 }
 
@@ -298,7 +299,7 @@ export function normalizeTestReportRow(
     garmentPackage: VALID_TEST_PACKAGES.includes(gPkg) ? gPkg : '',
     garmentReportNo: cleanStr(raw.garmentReportNo),
     garmentTestResult: VALID_TEST_RESULTS.includes(gRes) ? gRes : '',
-    garmentReportDate: cleanStr(raw.garmentReportDate),
+    garmentReportDate: normalizeIsoDateInput(raw.garmentReportDate),
     garmentReportRemarks: cleanStr(raw.garmentReportRemarks),
     fabricPackage: VALID_TEST_PACKAGES.includes(fPkg) ? fPkg : '',
     fabricTestNo: cleanStr(raw.fabricTestNo),
@@ -322,12 +323,15 @@ export function normalizeEntityProfile(raw: unknown, entityType: EntityType): En
 
   return {
     itemLabel: cleanStr(raw.itemLabel, def.itemLabel),
-    bookingDate: cleanStr(raw.bookingDate, def.bookingDate),
-    estReadyDate: cleanStr(raw.estReadyDate),
-    actReadyDate: cleanStr(raw.actReadyDate),
-    pickupDate: cleanStr(raw.pickupDate),
-    eta: cleanStr(raw.eta),
-    inhouseDate: cleanStr(raw.inhouseDate),
+    bookingDate:
+      typeof raw.bookingDate === 'string'
+        ? normalizeIsoDateInput(raw.bookingDate)
+        : normalizeIsoDateInput(def.bookingDate),
+    estReadyDate: normalizeIsoDateInput(raw.estReadyDate),
+    actReadyDate: normalizeIsoDateInput(raw.actReadyDate),
+    pickupDate: normalizeIsoDateInput(raw.pickupDate),
+    eta: normalizeIsoDateInput(raw.eta),
+    inhouseDate: normalizeIsoDateInput(raw.inhouseDate),
     piNo: cleanStr(raw.piNo, def.piNo),
     piValue: cleanFiniteNum(raw.piValue, 0),
     piStatus: VALID_PI_STATUSES.includes(piStatus) ? piStatus : def.piStatus,
@@ -387,7 +391,7 @@ export function normalizeFabricBulk(
   if (!isRecord(raw)) return def;
   const q = cleanStr(raw.quality, def.quality) as ReceivingQuality;
   return {
-    date: cleanStr(raw.date, def.date) || REF_DATE,
+    date: normalizeIsoDateInput(raw.date) || def.date || REF_DATE,
     personName: cleanStr(raw.personName, def.personName),
     autoQty: typeof raw.autoQty === 'boolean' ? raw.autoQty : def.autoQty,
     customQty: cleanStr(raw.customQty),

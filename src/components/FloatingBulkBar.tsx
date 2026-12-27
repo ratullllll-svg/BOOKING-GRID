@@ -81,13 +81,13 @@ export const FloatingBulkBar: React.FC<FloatingBulkBarProps> = ({
 
       {!minimized && (
         <>
-          <div className="mt-2 flex items-center gap-2 overflow-x-auto thin-scroll flex-nowrap">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             {options.length > 0 && (
               <select
                 aria-label="Select bulk action"
                 value={selectedOption}
                 onChange={(e) => onChangeOption(e.target.value)}
-                className="h-[34px] px-3 pr-7 rounded-full bg-slate-50 border border-slate-200 text-[12px] font-medium text-slate-800 cursor-pointer shrink-0 max-w-[175px] focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                className="h-[34px] px-3 pr-7 rounded-full bg-slate-50 border border-slate-200 text-[12px] font-medium text-slate-800 cursor-pointer shrink-0 max-w-full sm:max-w-[185px] focus:outline-none focus:ring-2 focus:ring-slate-900/15"
               >
                 {options.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -146,7 +146,7 @@ export const FloatingBulkBar: React.FC<FloatingBulkBarProps> = ({
           </div>
 
           {bulkEditOpen && expandedControls && (
-            <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-2 overflow-x-auto thin-scroll flex-nowrap">
+            <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
               {expandedControls}
             </div>
           )}

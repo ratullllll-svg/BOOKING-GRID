@@ -1,4 +1,4 @@
-import React, { memo, useDeferredValue, useMemo, useRef, useState } from 'react';
+import React, { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -68,6 +68,7 @@ interface TestReportsViewProps {
     field: K,
     value: TestReportRow[K]
   ) => void;
+  onBulkUpdateRows: (ids: string[], patch: Partial<TestReportRow>) => void;
   onUpdateExtraCell: (rowId: string, colName: string, value: string) => void;
   onCycleFlag: (rowId: string) => void;
   onAddRow: (
@@ -499,6 +500,7 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
   colFilters,
   onColFilterChange,
   onUpdateCell,
+  onBulkUpdateRows,
   onUpdateExtraCell,
   onCycleFlag,
   onAddRow,
@@ -525,6 +527,15 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
   const [bulkOpen, setBulkOpen] = useState(false);
   const [displayMode, setDisplayMode] = useState<'cards' | 'table'>('cards');
   const [bulkResultAction, setBulkResultAction] = useState<TestResultOption>('ACCEPTED');
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkReportDate, setBulkReportDate] = useState('');
+
+  useEffect(() => {
+    if (selectedIds.length === 0) {
+      setBulkEditOpen(false);
+      setBulkReportDate('');
+    }
+  }, [selectedIds.length]);
 
   const scrollToSection = (section: 'style' | 'garment' | 'fabric') => {
     const scroller = tableScrollerRef.current;
@@ -723,7 +734,7 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
           )}
 
           {displayMode === 'table' && viewMode === 'buyer_season_sampling' && (
-            <div className="hidden xl:flex items-center gap-1 text-[11px] shrink-0">
+            <div className="flex items-center gap-1 text-[11px] shrink-0">
               <button
                 type="button"
                 onClick={() => onToggleAllGroups(false)}
@@ -1022,11 +1033,83 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
             selectedOption={bulkResultAction}
             onChangeOption={(val) => setBulkResultAction(val as TestResultOption)}
             markDoneLabel="Mark Done"
-            onMarkDone={() => {
-              selectedIds.forEach((id) =>
-                onUpdateCell(id, 'garmentTestResult', bulkResultAction)
-              );
-            }}
+            onMarkDone={() =>
+              onBulkUpdateRows(selectedIds, { garmentTestResult: bulkResultAction })
+            }
+            bulkEditOpen={bulkEditOpen}
+            onToggleBulkEdit={() => setBulkEditOpen((v) => !v)}
+            expandedControls={
+              <div className="flex flex-wrap items-center gap-2 text-[11px] w-full">
+                <select
+                  aria-label="Bulk Garment Package"
+                  defaultValue=""
+                  onChange={(e) => {
+                    const val = e.target.value as TestPackageOption;
+                    if (!val) return;
+                    onBulkUpdateRows(selectedIds, { garmentPackage: val });
+                    e.target.value = '';
+                  }}
+                  className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium cursor-pointer"
+                >
+                  <option value="">Garment Pkg...</option>
+                  {TEST_PACKAGE_OPTIONS.filter(Boolean).map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+                <label className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                  <span>Report Date:</span>
+                  <input
+                    type="date"
+                    aria-label="Bulk Garment Report Date"
+                    value={bulkReportDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBulkReportDate(val);
+                      if (val) onBulkUpdateRows(selectedIds, { garmentReportDate: val });
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px]"
+                  />
+                </label>
+                <select
+                  aria-label="Bulk Fabric Package"
+                  defaultValue=""
+                  onChange={(e) => {
+                    const val = e.target.value as TestPackageOption;
+                    if (!val) return;
+                    onBulkUpdateRows(selectedIds, { fabricPackage: val });
+                    e.target.value = '';
+                  }}
+                  className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium cursor-pointer"
+                >
+                  <option value="">Fabric Pkg...</option>
+                  {TEST_PACKAGE_OPTIONS.filter(Boolean).map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Bulk Fabric Result"
+                  defaultValue=""
+                  onChange={(e) => {
+                    const val = e.target.value as TestResultOption;
+                    if (!val) return;
+                    onBulkUpdateRows(selectedIds, { fabricTestResult: val });
+                    e.target.value = '';
+                  }}
+                  className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium cursor-pointer"
+                >
+                  <option value="">Fabric Result...</option>
+                  {TEST_RESULT_OPTIONS.filter(Boolean).map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            }
             onDeleteSelected={onDeleteSelected}
             onClearSelection={onClearSelection}
           />

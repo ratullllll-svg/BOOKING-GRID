@@ -16,6 +16,7 @@ import {
 import { DEFAULT_BUYERS, DEFAULT_SAMPLINGS, DEFAULT_SEASONS } from '../data/demoData';
 import type {
   EntityProfile,
+  EntityType,
   FabricRow,
   RightPanelTab,
   TrimsRow,
@@ -47,6 +48,7 @@ interface TrimsGridViewProps {
   colFilters: Record<string, string>;
   onColFilterChange: (key: string, val: string) => void;
   onUpdateCell: <K extends keyof TrimsRow>(rowId: string, field: K, value: TrimsRow[K]) => void;
+  onBulkUpdateRows: (ids: string[], patch: Partial<TrimsRow>) => void;
   onCycleFlag: (rowId: string) => void;
   onAddRowForSupplier: (supplierName: string) => void;
   onAddRowForSection: (buyer: string, season: string, sampling: string) => void;
@@ -58,7 +60,17 @@ interface TrimsGridViewProps {
   onClearSelection: () => void;
   onDeleteSelected: () => void;
   onDeleteAllVisible: () => void;
-  onOpenRightPanel: (supplierName: string, tab: RightPanelTab) => void;
+  onOpenRightPanel: (
+    supplierName: string,
+    tab: RightPanelTab,
+    season?: string,
+    buyer?: string
+  ) => void;
+  onUpdateEntityProfileFields: (
+    targets: Array<{ entityType: EntityType; name: string; season?: string; buyer?: string }>,
+    patch: Partial<EntityProfile>,
+    toastLabel?: string
+  ) => void;
   selectedBuyer: string;
   selectedSeason: string;
   selectedSampling: string;
@@ -86,7 +98,12 @@ interface TrimsGridRowProps {
   onUpdateCell: <K extends keyof TrimsRow>(rowId: string, field: K, value: TrimsRow[K]) => void;
   onCycleFlag: (rowId: string) => void;
   onDeleteRow: (rowId: string) => void;
-  onOpenRightPanel: (supplierName: string, tab: RightPanelTab) => void;
+  onOpenRightPanel: (
+    supplierName: string,
+    tab: RightPanelTab,
+    season?: string,
+    buyer?: string
+  ) => void;
 }
 
 const TrimsGridRow = memo<TrimsGridRowProps>(
@@ -182,7 +199,7 @@ const TrimsGridRow = memo<TrimsGridRowProps>(
             {viewMode === 'flat' && (
               <button
                 type="button"
-                onClick={() => onOpenRightPanel(r.supplier, 'inDate')}
+                onClick={() => onOpenRightPanel(r.supplier, 'inDate', r.season, r.buyer)}
                 className="px-1.5 text-[10px] font-semibold text-indigo-700 hover:underline cursor-pointer shrink-0"
               >
                 PI
@@ -368,6 +385,7 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
   colFilters,
   onColFilterChange,
   onUpdateCell,
+  onBulkUpdateRows,
   onCycleFlag,
   onAddRowForSupplier,
   onAddRowForSection,
@@ -380,6 +398,7 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
   onDeleteSelected,
   onDeleteAllVisible,
   onOpenRightPanel,
+  onUpdateEntityProfileFields,
   selectedBuyer,
   selectedSeason,
   selectedSampling,
@@ -392,6 +411,23 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
   const [bulkOpen, setBulkOpen] = React.useState(false);
   const [displayMode, setDisplayMode] = React.useState<'cards' | 'table'>('cards');
   const [bulkAction, setBulkAction] = React.useState('green');
+  const [bulkEditOpen, setBulkEditOpen] = React.useState(false);
+  const [bulkBookingDate, setBulkBookingDate] = React.useState('');
+  const [bulkSampling, setBulkSampling] = React.useState('');
+  const [bulkBuyer, setBulkBuyer] = React.useState('');
+  const [bulkSeason, setBulkSeason] = React.useState('');
+  const [bulkComment, setBulkComment] = React.useState('');
+
+  React.useEffect(() => {
+    if (selectedIds.length === 0) {
+      setBulkEditOpen(false);
+      setBulkBookingDate('');
+      setBulkSampling('');
+      setBulkBuyer('');
+      setBulkSeason('');
+      setBulkComment('');
+    }
+  }, [selectedIds.length]);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const hasSelection = selectedIds.length > 0;
   const showBulkBar = displayMode === 'table' && (bulkOpen || hasSelection);
@@ -523,7 +559,7 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           )}
 
           {displayMode === 'table' && viewMode !== 'flat' && (
-            <div className="hidden md:flex items-center gap-1.5 text-[11px] shrink-0">
+            <div className="flex items-center gap-1.5 text-[11px] shrink-0">
               <button
                 type="button"
                 onClick={() => onToggleAllGroups(false)}
@@ -644,6 +680,7 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
             onCycleFlag={onCycleFlag}
             onDeleteRow={onDeleteRow}
             onOpenRightPanel={onOpenRightPanel}
+            onUpdateEntityProfileFields={onUpdateEntityProfileFields}
           />
           <FloatingBulkBar
             selectedCount={selectedIds.length}
@@ -655,11 +692,123 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
             selectedOption={bulkAction}
             onChangeOption={setBulkAction}
             markDoneLabel="Apply Flag"
-            onMarkDone={() => {
-              selectedIds.forEach((id) =>
-                onUpdateCell(id, 'rowColor', bulkAction as TrimsRow['rowColor'])
-              );
-            }}
+            onMarkDone={() =>
+              onBulkUpdateRows(selectedIds, { rowColor: bulkAction as TrimsRow['rowColor'] })
+            }
+            bulkEditOpen={bulkEditOpen}
+            onToggleBulkEdit={() => setBulkEditOpen((v) => !v)}
+            expandedControls={
+              <div className="flex flex-wrap items-center gap-2 text-[11px] w-full">
+                <label className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                  <span>Book Date:</span>
+                  <input
+                    type="date"
+                    aria-label="Bulk Trims Booking Date"
+                    value={bulkBookingDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBulkBookingDate(val);
+                      if (val) onBulkUpdateRows(selectedIds, { bookingDate: val });
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px]"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkBookingDate('');
+                    onBulkUpdateRows(selectedIds, { bookingDate: '' });
+                  }}
+                  className="h-[30px] px-2.5 rounded-full bg-white hover:bg-rose-50 border border-slate-200 text-[11px] font-semibold text-slate-700 hover:text-rose-700 cursor-pointer"
+                >
+                  Clear Book Date
+                </button>
+                <div className="inline-flex items-center gap-1">
+                  <input
+                    type="text"
+                    aria-label="Bulk Trims Buyer"
+                    value={bulkBuyer}
+                    onChange={(e) => setBulkBuyer(e.target.value)}
+                    placeholder="Buyer..."
+                    className="h-[30px] w-[90px] px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!bulkBuyer.trim()}
+                    onClick={() => {
+                      onBulkUpdateRows(selectedIds, { buyer: bulkBuyer.trim() });
+                      setBulkBuyer('');
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
+                  >
+                    Set Buyer
+                  </button>
+                </div>
+                <div className="inline-flex items-center gap-1">
+                  <input
+                    type="text"
+                    aria-label="Bulk Trims Season"
+                    value={bulkSeason}
+                    onChange={(e) => setBulkSeason(e.target.value)}
+                    placeholder="Season..."
+                    className="h-[30px] w-[90px] px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!bulkSeason.trim()}
+                    onClick={() => {
+                      onBulkUpdateRows(selectedIds, { season: bulkSeason.trim() });
+                      setBulkSeason('');
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
+                  >
+                    Set Season
+                  </button>
+                </div>
+                <div className="inline-flex items-center gap-1">
+                  <input
+                    type="text"
+                    aria-label="Bulk Trims Sampling"
+                    value={bulkSampling}
+                    onChange={(e) => setBulkSampling(e.target.value)}
+                    placeholder="Sampling..."
+                    className="h-[30px] w-[92px] px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!bulkSampling.trim()}
+                    onClick={() => {
+                      onBulkUpdateRows(selectedIds, { sampling: bulkSampling.trim() });
+                      setBulkSampling('');
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
+                  >
+                    Set Sampling
+                  </button>
+                </div>
+                <div className="inline-flex items-center gap-1">
+                  <input
+                    type="text"
+                    aria-label="Bulk Trims Comments"
+                    value={bulkComment}
+                    onChange={(e) => setBulkComment(e.target.value)}
+                    placeholder="Store comments..."
+                    className="h-[30px] w-[124px] px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!bulkComment.trim()}
+                    onClick={() => {
+                      onBulkUpdateRows(selectedIds, { storeComments: bulkComment.trim() });
+                      setBulkComment('');
+                    }}
+                    className="h-[30px] px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
+                  >
+                    Set Note
+                  </button>
+                </div>
+              </div>
+            }
             onDeleteSelected={onDeleteSelected}
             onClearSelection={onClearSelection}
           />
