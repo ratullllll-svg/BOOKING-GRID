@@ -2,14 +2,18 @@ import React, { memo, useDeferredValue, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Clock,
   Download,
   FileSpreadsheet,
   FlaskConical,
+  LayoutGrid,
   Plus,
   Search,
+  SlidersHorizontal,
+  Table2,
   Trash2,
   Upload,
   X,
@@ -35,6 +39,8 @@ import {
 } from '../utils/testReportLogic';
 import { BulkSelectionBar } from './BulkSelectionBar';
 import { BuyerSeasonSamplingBar } from './BuyerSeasonSamplingBar';
+import { FloatingBulkBar } from './FloatingBulkBar';
+import { TestReportsCardsView } from './TestReportsCardsView';
 
 interface TestReportsViewProps {
   allRows: TestReportRow[];
@@ -515,6 +521,10 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
   const [localSearch, setLocalSearch] = useState('');
   const deferredLocalSearch = useDeferredValue(localSearch);
   const [uploadMergeMode, setUploadMergeMode] = useState<ImportMergeMode>('append');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [displayMode, setDisplayMode] = useState<'cards' | 'table'>('cards');
+  const [bulkResultAction, setBulkResultAction] = useState<TestResultOption>('ACCEPTED');
 
   const scrollToSection = (section: 'style' | 'garment' | 'fabric') => {
     const scroller = tableScrollerRef.current;
@@ -612,15 +622,53 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
   const meta = ACCOUNT_META[activeAccount];
   const baseColCount = 14 + extraColumns.length;
 
+  const activeSectionFilterCount =
+    (buyerFilter !== 'ALL' ? 1 : 0) +
+    (seasonFilter !== 'ALL' ? 1 : 0) +
+    (samplingFilter !== 'ALL' ? 1 : 0);
+  const showBulkBar = displayMode === 'table' && (bulkOpen || selectedIds.length > 0);
+
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* 1. Individual Account Page Switcher + Excel Upload & Actions */}
-      <div className="bg-white/55 border-b border-slate-900/8 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
+      {/* 1. Single Compact 40px Account + Cards|Table + Actions Toolbar */}
+      <div className="bg-white border-b border-slate-200/80 px-2.5 h-[40px] flex items-center justify-between gap-2 shrink-0 overflow-x-auto thin-scroll flex-nowrap">
+        <div className="flex items-center gap-2 shrink-0">
+          <div
+            aria-label="Test reports display layout"
+            className="flex items-center bg-slate-100 p-0.5 rounded-full text-[11px] font-semibold shrink-0"
+          >
+            <button
+              type="button"
+              aria-pressed={displayMode === 'cards'}
+              onClick={() => setDisplayMode('cards')}
+              className={`h-[26px] px-2.5 rounded-full inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                displayMode === 'cards'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="w-3 h-3" />
+              <span>Cards</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={displayMode === 'table'}
+              onClick={() => setDisplayMode('table')}
+              className={`h-[26px] px-2.5 rounded-full inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                displayMode === 'table'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Table2 className="w-3 h-3" />
+              <span>Table</span>
+            </button>
+          </div>
+
           <div
             role="tablist"
             aria-label="Individual Brand Test Report Pages"
-            className="inline-flex items-center liquid-glass-track p-1 rounded-full text-xs font-semibold max-w-full overflow-x-auto thin-scroll"
+            className="inline-flex items-center liquid-glass-track p-0.5 rounded-lg text-[11px] font-semibold shrink-0"
           >
             {TEST_REPORT_ACCOUNTS.map((acct) => {
               const active = activeAccount === acct;
@@ -635,19 +683,13 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
                     onSelectAccount(acct);
                     setStatusFilter('ALL');
                   }}
-                  className={`relative px-3.5 py-1.5 rounded-full cursor-pointer flex items-center gap-2 whitespace-nowrap transition-colors ${
-                    active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
+                  className={`px-2.5 py-0.5 rounded-md cursor-pointer flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                    active ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="liquid-glass-lens absolute inset-0 rounded-full -z-10"
-                    />
-                  )}
-                  <span className={`w-2 h-2 rounded-full ${acctMeta.dotClass}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full ${acctMeta.dotClass}`} />
                   <span>{acct}</span>
-                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-900/6 text-slate-700 tabular-nums">
+                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">
                     {accountCounts[acct]}
                   </span>
                 </button>
@@ -655,11 +697,12 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
             })}
           </div>
 
-          <div className="liquid-glass-track flex items-center p-0.5 rounded-full text-[11px] font-semibold max-w-full overflow-x-auto thin-scroll">
+          {displayMode === 'table' && (
+          <div className="liquid-glass-track flex items-center p-0.5 rounded-lg text-[11px] font-semibold shrink-0">
             {(
               [
-                { id: 'buyer_season_sampling', label: 'Buyer · Season · Sampling' },
-                { id: 'flat', label: 'Flat Grid' },
+                { id: 'buyer_season_sampling', label: 'Grouped' },
+                { id: 'flat', label: 'Flat' },
               ] as const
             ).map((opt) => {
               const active = viewMode === opt.id;
@@ -668,52 +711,88 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeViewMode(opt.id)}
-                  className={`relative px-2.5 py-1 rounded-full cursor-pointer whitespace-nowrap transition-colors ${
-                    active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
+                  className={`px-2 py-0.5 rounded-md cursor-pointer whitespace-nowrap transition-colors ${
+                    active ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="liquid-glass-lens absolute inset-0 rounded-full"
-                    />
-                  )}
-                  <span className="relative z-10">{opt.label}</span>
+                  {opt.label}
                 </button>
               );
             })}
           </div>
+          )}
 
-          {viewMode === 'buyer_season_sampling' && (
-            <div className="hidden xl:flex items-center gap-1.5 text-[11px]">
+          {displayMode === 'table' && viewMode === 'buyer_season_sampling' && (
+            <div className="hidden xl:flex items-center gap-1 text-[11px] shrink-0">
               <button
                 type="button"
                 onClick={() => onToggleAllGroups(false)}
-                className="font-semibold text-[#0071e3] hover:underline cursor-pointer"
+                className="font-semibold text-[#0071e3] hover:underline cursor-pointer whitespace-nowrap"
               >
-                Expand All
+                Expand
               </button>
               <span className="text-slate-300" aria-hidden="true">
-                |
+                /
               </span>
               <button
                 type="button"
                 onClick={() => onToggleAllGroups(true)}
-                className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer whitespace-nowrap"
               >
-                Collapse All
+                Collapse
               </button>
             </div>
           )}
 
-          <div className="hidden 2xl:flex items-center gap-1.5 text-[11px] text-slate-600">
-            <FlaskConical className="w-3.5 h-3.5 text-[#0071e3]" />
-            <span className="font-semibold text-slate-800">{meta.subtitle}</span>
-          </div>
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((v) => !v)}
+            className={`h-[26px] px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              filtersOpen || activeSectionFilterCount > 0
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>Filters{activeSectionFilterCount > 0 ? ` (${activeSectionFilterCount})` : ''}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={showBulkBar}
+            onClick={() => {
+              if (displayMode === 'table') {
+                setBulkOpen((v) => !v);
+              } else if (allVisibleSelected) {
+                onClearSelection();
+              } else {
+                onSelectAllVisible(visibleIds);
+              }
+            }}
+            className={`h-[26px] px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              showBulkBar || selectedIds.length > 0
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+            }`}
+          >
+            <CheckSquare className="w-3 h-3" />
+            <span>
+              {displayMode === 'table'
+                ? selectedIds.length > 0
+                  ? `Selected (${selectedIds.length})`
+                  : 'Select'
+                : allVisibleSelected
+                  ? 'Deselect All'
+                  : selectedIds.length > 0
+                    ? `${selectedIds.length} Selected`
+                    : `Select All (${filteredRows.length})`}
+            </span>
+          </button>
         </div>
 
         {/* Excel Upload + Row Controls */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <input
             ref={fileInputRef}
             type="file"
@@ -727,46 +806,46 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
             }}
           />
 
-          <div className="hidden lg:inline-flex items-center liquid-glass-track p-0.5 rounded-full text-[10px] font-semibold">
+          <div className="hidden 2xl:inline-flex items-center liquid-glass-track p-0.5 rounded-lg text-[10px] font-semibold shrink-0">
             <button
               type="button"
               onClick={() => scrollToSection('style')}
-              className="px-2.5 py-1 rounded-full text-slate-700 hover:bg-white/80 cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded text-slate-700 hover:bg-white/80 cursor-pointer whitespace-nowrap"
             >
-              Style Data
+              Style
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('garment')}
-              className="px-2.5 py-1 rounded-full text-blue-700 hover:bg-white/80 cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded text-blue-700 hover:bg-white/80 cursor-pointer whitespace-nowrap"
             >
-              Garment Lab
+              Garment
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('fabric')}
-              className="px-2.5 py-1 rounded-full text-emerald-700 hover:bg-white/80 cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded text-emerald-700 hover:bg-white/80 cursor-pointer whitespace-nowrap"
             >
-              Fabric Lab
+              Fabric
             </button>
           </div>
 
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="relative shrink-0">
+            <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               aria-label={`Search ${activeAccount} test reports`}
               value={localSearch}
               onChange={(e) => setLocalSearch(e.target.value)}
-              placeholder={`Search ${activeAccount} PC5, PO...`}
-              className="h-[30px] pl-8 pr-6 w-40 xl:w-48 text-[11px] rounded-full mac-input"
+              placeholder={`Search ${activeAccount}...`}
+              className="h-[26px] pl-7 pr-6 w-32 xl:w-40 text-[11px] rounded-md mac-input"
             />
             {localSearch && (
               <button
                 type="button"
                 aria-label="Clear table search"
                 onClick={() => setLocalSearch('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -777,81 +856,54 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
             aria-label="Excel upload merge mode"
             value={uploadMergeMode}
             onChange={(e) => setUploadMergeMode(e.target.value as ImportMergeMode)}
-            className="h-[30px] px-2.5 rounded-full mac-input text-[11px] font-semibold text-slate-700 cursor-pointer"
+            className="h-[26px] px-1.5 rounded-md mac-input text-[11px] font-medium text-slate-700 cursor-pointer shrink-0"
           >
-            <option value="append">Excel: Append</option>
-            <option value="replace">Excel: Replace</option>
+            <option value="append">Append</option>
+            <option value="replace">Replace</option>
           </select>
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="h-[30px] px-3 rounded-full mac-btn-primary text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="h-[26px] px-2.5 rounded-md mac-btn-primary text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Upload Excel</span>
+            <Upload className="w-3 h-3" />
+            <span>Upload</span>
           </button>
 
           <button
             type="button"
             onClick={() => onAddRow(activeAccount)}
-            className="h-[30px] px-3 rounded-full mac-btn-dark text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            className="h-[26px] px-2.5 rounded-md mac-btn-dark text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Row</span>
+            <Plus className="w-3 h-3" />
+            <span>Add</span>
           </button>
 
           <button
             type="button"
             onClick={() => onExportAccount(activeAccount)}
-            className="h-[30px] px-3 rounded-full mac-btn-emerald text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="h-[26px] px-2.5 rounded-md mac-btn-emerald text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3 h-3" />
             <span>Export</span>
           </button>
         </div>
       </div>
 
-      <BuyerSeasonSamplingBar
-        rows={accountRows}
-        selectedBuyer={buyerFilter}
-        selectedSeason={seasonFilter}
-        selectedSampling={samplingFilter}
-        onSelectBuyer={onSelectBuyerFilter}
-        onSelectSeason={onSelectSeasonFilter}
-        onSelectSampling={onSelectSamplingFilter}
-        onClearSection={onClearSectionFilters}
-      />
-
-      <BulkSelectionBar
-        visibleCount={filteredRows.length}
-        selectedCount={selectedIds.length}
-        allVisibleSelected={allVisibleSelected}
-        itemLabel="test reports"
-        onSelectAll={() => onSelectAllVisible(visibleIds)}
-        onClearSelection={onClearSelection}
-        onDeleteSelected={onDeleteSelected}
-        onSelectAllAndDelete={() => onDeleteAllVisible(visibleIds)}
-      />
-
-      {/* 2. Per-Account KPI Summary Strip */}
-      <div className="px-3.5 py-2.5 bg-white/35 border-b border-slate-900/8 grid grid-cols-2 md:grid-cols-5 gap-2.5 shrink-0">
+      {/* 2. Single-Line Inline Status Filter Strip (replaces tall 84px–260px KPI boxes) */}
+      <div className="h-[30px] px-2.5 bg-slate-50/75 border-b border-slate-200/80 flex items-center gap-1.5 shrink-0 overflow-x-auto thin-scroll flex-nowrap text-[11px]">
         <button
           type="button"
           onClick={() => setStatusFilter('ALL')}
-          className={`text-left rounded-2xl px-3.5 py-2 transition-all cursor-pointer border ${
+          className={`h-[22px] px-2 rounded-md inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 font-medium transition-colors ${
             statusFilter === 'ALL'
-              ? 'bg-white/95 border-slate-900/20 shadow-sm ring-1 ring-[#0071e3]/25'
-              : 'bg-white/65 border-slate-900/8 hover:bg-white/90'
+              ? 'bg-slate-900 text-white'
+              : 'hover:bg-slate-200/70 text-slate-700'
           }`}
         >
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            <span>{activeAccount} Total</span>
-            <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
-          </div>
-          <div className="text-lg font-bold font-mono text-slate-900 tabular-nums mt-0.5">
-            {stats.total}
-          </div>
+          <span>{activeAccount} Total</span>
+          <span className="font-mono tabular-nums font-bold">{stats.total}</span>
         </button>
 
         <button
@@ -859,19 +911,14 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
           onClick={() =>
             setStatusFilter((prev) => (prev === 'ACCEPTED' ? 'ALL' : 'ACCEPTED'))
           }
-          className={`text-left rounded-2xl px-3.5 py-2 transition-all cursor-pointer border ${
+          className={`h-[22px] px-2 rounded-md inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 font-medium transition-colors ${
             statusFilter === 'ACCEPTED'
-              ? 'bg-emerald-50/95 border-emerald-400 shadow-sm ring-1 ring-emerald-400/40'
-              : 'bg-white/65 border-slate-900/8 hover:bg-emerald-50/50'
+              ? 'bg-emerald-600 text-white'
+              : 'hover:bg-emerald-50 text-emerald-800'
           }`}
         >
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
-            <span>Garment Accepted</span>
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-          </div>
-          <div className="text-lg font-bold font-mono text-emerald-800 tabular-nums mt-0.5">
-            {stats.garmentAccepted}
-          </div>
+          <span>Garment Accepted</span>
+          <span className="font-mono tabular-nums font-bold">{stats.garmentAccepted}</span>
         </button>
 
         <button
@@ -881,19 +928,14 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
               prev === 'FABRIC_ACCEPTED' ? 'ALL' : 'FABRIC_ACCEPTED'
             )
           }
-          className={`text-left rounded-2xl px-3.5 py-2 transition-all cursor-pointer border ${
+          className={`h-[22px] px-2 rounded-md inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 font-medium transition-colors ${
             statusFilter === 'FABRIC_ACCEPTED'
-              ? 'bg-blue-50/95 border-blue-400 shadow-sm ring-1 ring-blue-400/40'
-              : 'bg-white/65 border-slate-900/8 hover:bg-blue-50/50'
+              ? 'bg-[#0071e3] text-white'
+              : 'hover:bg-blue-50 text-blue-900'
           }`}
         >
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-blue-700">
-            <span>Fabric Accepted</span>
-            <CheckCircle2 className="w-3.5 h-3.5 text-[#0071e3]" />
-          </div>
-          <div className="text-lg font-bold font-mono text-blue-900 tabular-nums mt-0.5">
-            {stats.fabricAccepted}
-          </div>
+          <span>Fabric Accepted</span>
+          <span className="font-mono tabular-nums font-bold">{stats.fabricAccepted}</span>
         </button>
 
         <button
@@ -901,19 +943,14 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
           onClick={() =>
             setStatusFilter((prev) => (prev === 'PENDING' ? 'ALL' : 'PENDING'))
           }
-          className={`text-left rounded-2xl px-3.5 py-2 transition-all cursor-pointer border ${
+          className={`h-[22px] px-2 rounded-md inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 font-medium transition-colors ${
             statusFilter === 'PENDING'
-              ? 'bg-amber-50/95 border-amber-400 shadow-sm ring-1 ring-amber-400/40'
-              : 'bg-white/65 border-slate-900/8 hover:bg-amber-50/50'
+              ? 'bg-amber-600 text-white'
+              : 'hover:bg-amber-50 text-amber-800'
           }`}
         >
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-amber-700">
-            <span>Pending</span>
-            <Clock className="w-3.5 h-3.5 text-amber-600" />
-          </div>
-          <div className="text-lg font-bold font-mono text-amber-800 tabular-nums mt-0.5">
-            {stats.pending}
-          </div>
+          <span>Pending</span>
+          <span className="font-mono tabular-nums font-bold">{stats.pending}</span>
         </button>
 
         <button
@@ -923,23 +960,78 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
               prev === 'REJECTED_OR_FAIL' ? 'ALL' : 'REJECTED_OR_FAIL'
             )
           }
-          className={`text-left rounded-2xl px-3.5 py-2 transition-all cursor-pointer border col-span-2 md:col-span-1 ${
+          className={`h-[22px] px-2 rounded-md inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 font-medium transition-colors ${
             statusFilter === 'REJECTED_OR_FAIL'
-              ? 'bg-rose-50/95 border-rose-400 shadow-sm ring-1 ring-rose-400/40'
-              : 'bg-white/65 border-slate-900/8 hover:bg-rose-50/50'
+              ? 'bg-rose-600 text-white'
+              : 'hover:bg-rose-50 text-rose-800'
           }`}
         >
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-rose-700">
-            <span>Rejected / Fail</span>
-            <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-          </div>
-          <div className="text-lg font-bold font-mono text-rose-800 tabular-nums mt-0.5">
-            {stats.rejectedOrFail}
-          </div>
+          <span>Rejected / Fail</span>
+          <span className="font-mono tabular-nums font-bold">{stats.rejectedOrFail}</span>
         </button>
+
+        <span className="ml-auto hidden lg:inline text-[11px] text-slate-500 whitespace-nowrap shrink-0">
+          {meta.subtitle}
+        </span>
       </div>
 
-      {/* 3. High-Density Editable Test Report Spreadsheet */}
+      {/* Collapsible Buyer / Season / Sampling Filter Drawer */}
+      <BuyerSeasonSamplingBar
+        rows={accountRows}
+        selectedBuyer={buyerFilter}
+        selectedSeason={seasonFilter}
+        selectedSampling={samplingFilter}
+        onSelectBuyer={onSelectBuyerFilter}
+        onSelectSeason={onSelectSeasonFilter}
+        onSelectSampling={onSelectSamplingFilter}
+        onClearSection={onClearSectionFilters}
+        expanded={filtersOpen}
+        drawerOnly
+      />
+
+      {showBulkBar && (
+        <BulkSelectionBar
+          visibleCount={filteredRows.length}
+          selectedCount={selectedIds.length}
+          allVisibleSelected={allVisibleSelected}
+          itemLabel="test reports"
+          onSelectAll={() => onSelectAllVisible(visibleIds)}
+          onClearSelection={onClearSelection}
+          onDeleteSelected={onDeleteSelected}
+          onSelectAllAndDelete={() => onDeleteAllVisible(visibleIds)}
+        />
+      )}
+
+      {/* 3. Reference Card Tracker OR Editable Test Report Spreadsheet */}
+      {displayMode === 'cards' ? (
+        <>
+          <TestReportsCardsView
+            rows={filteredRows}
+            selectedSet={selectedSet}
+            onToggleRowSelect={onToggleRowSelect}
+            onUpdateCell={onUpdateCell}
+            onCycleFlag={onCycleFlag}
+            onDeleteRow={onDeleteRow}
+          />
+          <FloatingBulkBar
+            selectedCount={selectedIds.length}
+            options={TEST_RESULT_OPTIONS.filter(Boolean).map((opt) => ({
+              value: opt,
+              label: opt,
+            }))}
+            selectedOption={bulkResultAction}
+            onChangeOption={(val) => setBulkResultAction(val as TestResultOption)}
+            markDoneLabel="Mark Done"
+            onMarkDone={() => {
+              selectedIds.forEach((id) =>
+                onUpdateCell(id, 'garmentTestResult', bulkResultAction)
+              );
+            }}
+            onDeleteSelected={onDeleteSelected}
+            onClearSelection={onClearSelection}
+          />
+        </>
+      ) : (
       <div ref={tableScrollerRef} className="flex-1 overflow-auto thin-scroll relative">
         <table className="w-max min-w-full border-collapse text-left">
           <thead className="sticky-thead">
@@ -1249,6 +1341,7 @@ export const TestReportsView: React.FC<TestReportsViewProps> = ({
           </tbody>
         </table>
       </div>
+      )}
 
       <datalist id="tr-buyer-opts">
         {DEFAULT_BUYERS.map((b) => (

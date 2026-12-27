@@ -8,8 +8,11 @@ import {
   ChevronRight,
   FileSearch,
   FileText,
+  LayoutGrid,
   Receipt,
   RotateCcw,
+  SlidersHorizontal,
+  Table2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -30,6 +33,8 @@ import {
   groupRowsByBuyerSeasonSampling,
 } from '../utils/merchLogic';
 import { BuyerSeasonSamplingBar } from './BuyerSeasonSamplingBar';
+import { FabricCardsView } from './FabricCardsView';
+import { FloatingBulkBar } from './FloatingBulkBar';
 
 interface FabricGridViewProps {
   allRows: FabricRow[];
@@ -493,8 +498,17 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
   onClearSectionFilters,
 }) => {
   const [confirmDeleteAll, setConfirmDeleteAll] = React.useState(false);
+  const [filtersOpen, setFiltersOpen] = React.useState(false);
+  const [bulkOpen, setBulkOpen] = React.useState(false);
+  const [displayMode, setDisplayMode] = React.useState<'cards' | 'table'>('cards');
+  const [bulkEditDrawerOpen, setBulkEditDrawerOpen] = React.useState(false);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const hasSelection = selectedIds.length > 0;
+  const showBulkBar = displayMode === 'table' && (bulkOpen || hasSelection);
+  const activeSectionFilterCount =
+    (selectedBuyer !== 'ALL' ? 1 : 0) +
+    (selectedSeason !== 'ALL' ? 1 : 0) +
+    (selectedSampling !== 'ALL' ? 1 : 0);
   const allVisibleSelected =
     filteredRows.length > 0 && filteredRows.every((r) => selectedSet.has(r.id));
 
@@ -558,15 +572,48 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
 
   return (
     <>
-      {/* Page Sub-Bar */}
-      <div className="bg-white/85 border-b border-slate-900/8 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
-          <div className="liquid-glass-track flex items-center p-0.5 rounded-full text-[11px] font-semibold max-w-full overflow-x-auto thin-scroll">
+      {/* Single Compact 40px Toolbar — Cards | Table + Filters + Stats */}
+      <div className="bg-white border-b border-slate-200/80 px-2.5 h-[40px] flex items-center justify-between gap-2 shrink-0 overflow-x-auto thin-scroll flex-nowrap">
+        <div className="flex items-center gap-2 shrink-0">
+          <div
+            aria-label="Fabric display layout"
+            className="flex items-center bg-slate-100 p-0.5 rounded-full text-[11px] font-semibold shrink-0"
+          >
+            <button
+              type="button"
+              aria-pressed={displayMode === 'cards'}
+              onClick={() => setDisplayMode('cards')}
+              className={`h-[26px] px-2.5 rounded-full inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                displayMode === 'cards'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="w-3 h-3" />
+              <span>Cards</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={displayMode === 'table'}
+              onClick={() => setDisplayMode('table')}
+              className={`h-[26px] px-2.5 rounded-full inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                displayMode === 'table'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Table2 className="w-3 h-3" />
+              <span>Table</span>
+            </button>
+          </div>
+
+          {displayMode === 'table' && (
+          <div className="liquid-glass-track flex items-center p-0.5 rounded-lg text-[11px] font-semibold shrink-0">
             {(
               [
                 { id: 'mill', label: 'By Mill' },
                 { id: 'buyer_season_sampling', label: 'Buyer · Season · Sampling' },
-                { id: 'flat', label: 'Flat Grid' },
+                { id: 'flat', label: 'Flat' },
               ] as const
             ).map((opt) => {
               const active = viewMode === opt.id;
@@ -575,68 +622,110 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeViewMode(opt.id)}
-                  className={`relative px-3 py-1 rounded-full cursor-pointer whitespace-nowrap transition-colors ${
-                    active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
+                  className={`px-2.5 py-0.5 rounded-md cursor-pointer whitespace-nowrap transition-colors ${
+                    active ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="liquid-glass-lens absolute inset-0 rounded-full"
-                    />
-                  )}
-                  <span className="relative z-10">{opt.label}</span>
+                  {opt.label}
                 </button>
               );
             })}
           </div>
+          )}
 
-          {viewMode !== 'flat' && (
-            <div className="flex items-center gap-2 text-[11px]">
+          {displayMode === 'table' && viewMode !== 'flat' && (
+            <div className="hidden md:flex items-center gap-1.5 text-[11px] shrink-0">
               <button
                 type="button"
                 onClick={() => onToggleAllGroups(false)}
-                className="font-semibold text-[#0071e3] hover:underline cursor-pointer"
+                className="font-semibold text-[#0071e3] hover:underline cursor-pointer whitespace-nowrap"
               >
-                Expand All
+                Expand
               </button>
               <span className="text-slate-300" aria-hidden="true">
-                |
+                /
               </span>
               <button
                 type="button"
                 onClick={() => onToggleAllGroups(true)}
-                className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer whitespace-nowrap"
               >
-                Collapse All
+                Collapse
               </button>
             </div>
           )}
+
+          <span className="h-4 w-px bg-slate-200 shrink-0" aria-hidden="true" />
+
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((v) => !v)}
+            className={`h-[26px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              filtersOpen || activeSectionFilterCount > 0
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>Filters{activeSectionFilterCount > 0 ? ` (${activeSectionFilterCount})` : ''}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={showBulkBar || bulkEditDrawerOpen}
+            onClick={() => {
+              if (displayMode === 'table') {
+                setBulkOpen((v) => !v);
+              } else if (allVisibleSelected) {
+                onClearSelection();
+              } else {
+                onSelectAllVisibleOnly();
+              }
+            }}
+            className={`h-[26px] px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              showBulkBar || hasSelection
+                ? 'bg-emerald-600 text-white'
+                : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+            }`}
+          >
+            <CheckSquare className="w-3 h-3" />
+            <span>
+              {displayMode === 'table'
+                ? hasSelection
+                  ? `Auto-Fill (${selectedIds.length})`
+                  : 'Auto-Fill & Select'
+                : allVisibleSelected
+                  ? 'Deselect All'
+                  : hasSelection
+                    ? `${selectedIds.length} Selected`
+                    : `Select All (${filteredRows.length})`}
+            </span>
+          </button>
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] font-mono text-slate-600 tabular-nums">
+        <div className="flex items-center gap-2 text-[11px] font-mono text-slate-600 tabular-nums shrink-0 whitespace-nowrap">
           <span>
-            Rows: <strong className="text-slate-900">{filteredRows.length}</strong> /{' '}
-            {allRows.length}
+            <strong className="text-slate-900">{filteredRows.length}</strong>/{allRows.length} rows
           </span>
           <span aria-hidden="true">·</span>
           <span>
-            Inhouse:{' '}
-            <strong className="text-emerald-700">
-              {totals.inhouse}/{filteredRows.length}
-            </strong>
+            IN <strong className="text-emerald-700">{totals.inhouse}/{filteredRows.length}</strong>
           </span>
           <span aria-hidden="true">·</span>
           <span>
-            Book: <strong className="text-slate-900">{fmtNum(totals.book)}</strong> yds
+            Book <strong className="text-slate-900">{fmtNum(totals.book)}</strong>
           </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            Rec: <strong className="text-emerald-700">{fmtNum(totals.rec)}</strong> yds
+          <span className="hidden sm:inline" aria-hidden="true">
+            ·
+          </span>
+          <span className="hidden sm:inline">
+            Rec <strong className="text-emerald-700">{fmtNum(totals.rec)}</strong> yds
           </span>
         </div>
       </div>
 
+      {/* Collapsible Buyer / Season / Sampling Filter Drawer */}
       <BuyerSeasonSamplingBar
         rows={allRows}
         selectedBuyer={selectedBuyer}
@@ -646,15 +735,18 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
         onSelectSeason={onSelectSeason}
         onSelectSampling={onSelectSampling}
         onClearSection={onClearSectionFilters}
+        expanded={filtersOpen}
+        drawerOnly
       />
 
-      {/* Bulk Auto-Fill Inhouse Bar */}
+      {/* Contextual Bulk Auto-Fill Inhouse Bar (shown when rows are selected or toggled open) */}
+      {showBulkBar && (
       <div
-        className={`border-b px-3.5 py-2 shrink-0 transition-all duration-200 ${
-          hasSelection ? 'liquid-glass-active-bar' : 'bg-white/50 border-slate-900/8'
+        className={`border-b px-2.5 py-1.5 shrink-0 transition-colors duration-150 overflow-x-auto thin-scroll ${
+          hasSelection ? 'bg-emerald-50/90 border-emerald-200' : 'bg-slate-50/90 border-slate-200/80'
         }`}
       >
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex items-center gap-2 text-xs flex-nowrap">
           <div className="flex items-center gap-1.5 pr-2.5 border-r border-slate-900/10">
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono text-[11px] font-bold tabular-nums transition-colors ${
@@ -856,8 +948,76 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           </div>
         </div>
       </div>
+      )}
 
-      {/* Main Scrollable Grid */}
+      {/* Main View: Reference Card Tracker OR Full Editable Spreadsheet Table */}
+      {displayMode === 'cards' ? (
+        <>
+          <FabricCardsView
+            rows={filteredRows}
+            allRows={allRows}
+            millProfiles={millProfiles}
+            supplierProfiles={supplierProfiles}
+            selectedSet={selectedSet}
+            onToggleRowSelect={onToggleRowSelect}
+            onToggleQuickInhouse={onToggleQuickInhouse}
+            onUpdateCell={onUpdateCell}
+            onCycleFlag={onCycleFlag}
+            onDeleteRow={onDeleteRow}
+            onOpenRightPanel={onOpenRightPanel}
+          />
+          <FloatingBulkBar
+            selectedCount={selectedIds.length}
+            options={QUALITY_OPTIONS.map((q) => ({ value: q, label: q }))}
+            selectedOption={bulk.quality}
+            onChangeOption={(val) => onUpdateBulk('quality', val as ReceivingQuality)}
+            markDoneLabel="Mark Done"
+            onMarkDone={onApplyBulkSelected}
+            bulkEditOpen={bulkEditDrawerOpen}
+            onToggleBulkEdit={() => setBulkEditDrawerOpen((v) => !v)}
+            onDeleteSelected={onDeleteSelected}
+            onClearSelection={() => {
+              setBulkEditDrawerOpen(false);
+              onClearSelection();
+            }}
+            expandedControls={
+              <>
+                <input
+                  type="date"
+                  aria-label="Bulk inhouse date"
+                  value={bulk.date}
+                  onChange={(e) => onUpdateBulk('date', e.target.value)}
+                  className="h-[30px] px-2.5 rounded-full bg-slate-50 border border-slate-200 font-mono text-[11px]"
+                />
+                <input
+                  type="text"
+                  aria-label="Bulk received by"
+                  value={bulk.personName}
+                  onChange={(e) => onUpdateBulk('personName', e.target.value)}
+                  placeholder="Received by..."
+                  className="h-[30px] w-[120px] px-2.5 rounded-full bg-slate-50 border border-slate-200 text-[11px]"
+                />
+                <label className="inline-flex items-center gap-1.5 px-2.5 h-[30px] rounded-full bg-slate-50 border border-slate-200 text-[11px] font-medium whitespace-nowrap cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={bulk.autoQty}
+                    onChange={(e) => onUpdateBulk('autoQty', e.target.checked)}
+                    className="rounded accent-emerald-600"
+                  />
+                  <span>Auto Qty</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={onClearInhouseSelected}
+                  className="h-[30px] px-3 rounded-full bg-white hover:bg-rose-50 border border-slate-200 text-[11px] font-semibold text-slate-700 hover:text-rose-700 whitespace-nowrap cursor-pointer"
+                >
+                  Clear Inhouse
+                </button>
+              </>
+            }
+          />
+        </>
+      ) : (
       <div className="flex-1 overflow-auto thin-scroll relative">
         <table className="border-collapse w-max min-w-full text-xs">
           <thead className="sticky-thead">
@@ -1220,6 +1380,7 @@ export const FabricGridView: React.FC<FabricGridViewProps> = ({
           </tbody>
         </table>
       </div>
+      )}
 
       <datalist id="fabric-buyer-opts">
         {DEFAULT_BUYERS.map((b) => (

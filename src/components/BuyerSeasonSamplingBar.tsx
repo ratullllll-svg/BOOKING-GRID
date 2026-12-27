@@ -1,5 +1,5 @@
 import React, { memo, useMemo } from 'react';
-import { Layers3, X } from 'lucide-react';
+import { SlidersHorizontal, X } from 'lucide-react';
 
 interface SectionRowLike {
   buyer?: string;
@@ -16,6 +16,11 @@ interface BuyerSeasonSamplingBarProps {
   onSelectSeason: (season: string) => void;
   onSelectSampling: (sampling: string) => void;
   onClearSection?: () => void;
+  /** Controlled expanded state for the detailed chip drawer. */
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
+  /** Hide the compact trigger bar when parent embeds its own inline toggle button. */
+  drawerOnly?: boolean;
 }
 
 function aggregateCounts(values: string[]): [string, number][] {
@@ -38,155 +43,223 @@ export const BuyerSeasonSamplingBar: React.FC<BuyerSeasonSamplingBarProps> = mem
     onSelectSeason,
     onSelectSampling,
     onClearSection,
+    expanded = false,
+    onToggleExpanded,
+    drawerOnly = false,
   }) => {
-    const buyerCounts = useMemo(
-      () => aggregateCounts(rows.map((r) => r.buyer || '')),
-      [rows]
-    );
-    const seasonCounts = useMemo(
-      () => aggregateCounts(rows.map((r) => r.season || '')),
-      [rows]
-    );
+    const buyerCounts = useMemo(() => aggregateCounts(rows.map((r) => r.buyer || '')), [rows]);
+    const seasonCounts = useMemo(() => aggregateCounts(rows.map((r) => r.season || '')), [rows]);
     const samplingCounts = useMemo(
       () => aggregateCounts(rows.map((r) => r.sampling || '')),
       [rows]
     );
 
-    const hasSectionFilter =
-      selectedBuyer !== 'ALL' || selectedSeason !== 'ALL' || selectedSampling !== 'ALL';
+    const activeCount =
+      (selectedBuyer !== 'ALL' ? 1 : 0) +
+      (selectedSeason !== 'ALL' ? 1 : 0) +
+      (selectedSampling !== 'ALL' ? 1 : 0);
 
-    const pillCls = (active: boolean) =>
-      `inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+    const chipCls = (active: boolean) =>
+      `inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
         active
-          ? 'bg-slate-900 text-white shadow-xs'
-          : 'bg-white/85 hover:bg-white text-slate-700 border border-slate-900/10'
+          ? 'bg-slate-900 text-white'
+          : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200'
       }`;
+
+    if (drawerOnly && !expanded) {
+      return null;
+    }
 
     return (
       <div
         aria-label="Buyer, Season, and Sampling Sections"
-        className="bg-white/45 border-b border-slate-900/8 px-3.5 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 shrink-0"
+        className="bg-slate-50/90 border-b border-slate-200/80 px-2.5 py-1.5 flex flex-col gap-1.5 shrink-0"
       >
-        <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 shrink-0">
-          <Layers3 className="w-3.5 h-3.5 text-[#0071e3]" />
-          <span>Sections:</span>
-        </div>
-
-        {/* Buyer Section Buttons */}
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5">
-            Buyer
-          </span>
-          <button
-            type="button"
-            onClick={() => onSelectBuyer('ALL')}
-            className={pillCls(selectedBuyer === 'ALL')}
-          >
-            <span>All</span>
-          </button>
-          {buyerCounts.map(([buyer, count]) => {
-            const active = selectedBuyer === buyer;
-            return (
+        {!drawerOnly && (
+          <div className="flex items-center gap-1.5 overflow-x-auto thin-scroll flex-nowrap">
+            {onToggleExpanded && (
               <button
-                key={buyer}
                 type="button"
-                onClick={() => onSelectBuyer(active ? 'ALL' : buyer)}
-                className={pillCls(active)}
+                aria-expanded={expanded}
+                onClick={onToggleExpanded}
+                className={`h-[26px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  expanded || activeCount > 0
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
               >
-                <span>{buyer}</span>
-                <span
-                  className={`font-mono text-[10px] tabular-nums ${
-                    active ? 'text-slate-300' : 'text-slate-500'
-                  }`}
-                >
-                  {count}
-                </span>
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>Filters{activeCount > 0 ? ` (${activeCount})` : ''}</span>
               </button>
-            );
-          })}
-        </div>
+            )}
 
-        <span className="h-3.5 w-px bg-slate-900/12 hidden sm:inline-block" aria-hidden="true" />
+            <select
+              aria-label="Quick filter by Buyer"
+              value={selectedBuyer}
+              onChange={(e) => onSelectBuyer(e.target.value)}
+              className="h-[26px] px-2 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 cursor-pointer shrink-0"
+            >
+              <option value="ALL">All Buyers</option>
+              {buyerCounts.map(([buyer, count]) => (
+                <option key={buyer} value={buyer}>
+                  {buyer} ({count})
+                </option>
+              ))}
+            </select>
 
-        {/* Season Section Buttons */}
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5">
-            Season
-          </span>
-          <button
-            type="button"
-            onClick={() => onSelectSeason('ALL')}
-            className={pillCls(selectedSeason === 'ALL')}
-          >
-            <span>All</span>
-          </button>
-          {seasonCounts.map(([season, count]) => {
-            const active = selectedSeason === season;
-            return (
+            <select
+              aria-label="Quick filter by Season"
+              value={selectedSeason}
+              onChange={(e) => onSelectSeason(e.target.value)}
+              className="h-[26px] px-2 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 cursor-pointer shrink-0"
+            >
+              <option value="ALL">All Seasons</option>
+              {seasonCounts.map(([season, count]) => (
+                <option key={season} value={season}>
+                  {season} ({count})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Quick filter by Sampling"
+              value={selectedSampling}
+              onChange={(e) => onSelectSampling(e.target.value)}
+              className="h-[26px] px-2 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 cursor-pointer shrink-0"
+            >
+              <option value="ALL">All Samplings</option>
+              {samplingCounts.map(([sampling, count]) => (
+                <option key={sampling} value={sampling}>
+                  {sampling} ({count})
+                </option>
+              ))}
+            </select>
+
+            {activeCount > 0 && onClearSection && (
               <button
-                key={season}
                 type="button"
-                onClick={() => onSelectSeason(active ? 'ALL' : season)}
-                className={pillCls(active)}
+                onClick={onClearSection}
+                className="ml-auto h-[26px] inline-flex items-center gap-1 px-2 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
               >
-                <span>{season}</span>
-                <span
-                  className={`font-mono text-[10px] tabular-nums ${
-                    active ? 'text-slate-300' : 'text-slate-500'
-                  }`}
-                >
-                  {count}
-                </span>
+                <X className="w-3 h-3" />
+                <span>Reset</span>
               </button>
-            );
-          })}
-        </div>
+            )}
+          </div>
+        )}
 
-        <span className="h-3.5 w-px bg-slate-900/12 hidden sm:inline-block" aria-hidden="true" />
-
-        {/* Sampling Section Buttons */}
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5">
-            Sampling
-          </span>
-          <button
-            type="button"
-            onClick={() => onSelectSampling('ALL')}
-            className={pillCls(selectedSampling === 'ALL')}
-          >
-            <span>All</span>
-          </button>
-          {samplingCounts.map(([sampling, count]) => {
-            const active = selectedSampling === sampling;
-            return (
+        {(drawerOnly || expanded) && (
+          <div className="flex flex-col gap-1.5 pt-0.5">
+            <div className="flex items-center gap-1 overflow-x-auto thin-scroll flex-nowrap">
+              <span className="text-[11px] font-semibold text-slate-500 w-[60px] shrink-0">
+                Buyer
+              </span>
               <button
-                key={sampling}
                 type="button"
-                onClick={() => onSelectSampling(active ? 'ALL' : sampling)}
-                className={pillCls(active)}
+                onClick={() => onSelectBuyer('ALL')}
+                className={chipCls(selectedBuyer === 'ALL')}
               >
-                <span>{sampling}</span>
-                <span
-                  className={`font-mono text-[10px] tabular-nums ${
-                    active ? 'text-slate-300' : 'text-slate-500'
-                  }`}
-                >
-                  {count}
-                </span>
+                All
               </button>
-            );
-          })}
-        </div>
+              {buyerCounts.map(([buyer, count]) => {
+                const active = selectedBuyer === buyer;
+                return (
+                  <button
+                    key={buyer}
+                    type="button"
+                    onClick={() => onSelectBuyer(active ? 'ALL' : buyer)}
+                    className={chipCls(active)}
+                  >
+                    <span>{buyer}</span>
+                    <span
+                      className={`font-mono text-[10px] tabular-nums ${
+                        active ? 'text-slate-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-        {hasSectionFilter && onClearSection && (
-          <button
-            type="button"
-            onClick={onClearSection}
-            className="ml-auto inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-          >
-            <X className="w-3 h-3" />
-            <span>Reset Section</span>
-          </button>
+            <div className="flex items-center gap-1 overflow-x-auto thin-scroll flex-nowrap">
+              <span className="text-[11px] font-semibold text-slate-500 w-[60px] shrink-0">
+                Season
+              </span>
+              <button
+                type="button"
+                onClick={() => onSelectSeason('ALL')}
+                className={chipCls(selectedSeason === 'ALL')}
+              >
+                All
+              </button>
+              {seasonCounts.map(([season, count]) => {
+                const active = selectedSeason === season;
+                return (
+                  <button
+                    key={season}
+                    type="button"
+                    onClick={() => onSelectSeason(active ? 'ALL' : season)}
+                    className={chipCls(active)}
+                  >
+                    <span>{season}</span>
+                    <span
+                      className={`font-mono text-[10px] tabular-nums ${
+                        active ? 'text-slate-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1 overflow-x-auto thin-scroll flex-nowrap">
+              <span className="text-[11px] font-semibold text-slate-500 w-[60px] shrink-0">
+                Sampling
+              </span>
+              <button
+                type="button"
+                onClick={() => onSelectSampling('ALL')}
+                className={chipCls(selectedSampling === 'ALL')}
+              >
+                All
+              </button>
+              {samplingCounts.map(([sampling, count]) => {
+                const active = selectedSampling === sampling;
+                return (
+                  <button
+                    key={sampling}
+                    type="button"
+                    onClick={() => onSelectSampling(active ? 'ALL' : sampling)}
+                    className={chipCls(active)}
+                  >
+                    <span>{sampling}</span>
+                    <span
+                      className={`font-mono text-[10px] tabular-nums ${
+                        active ? 'text-slate-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+
+              {activeCount > 0 && onClearSection && (
+                <button
+                  type="button"
+                  onClick={onClearSection}
+                  className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Reset Filters</span>
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </div>
     );

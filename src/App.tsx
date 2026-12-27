@@ -100,6 +100,11 @@ import { LeftFilterSidebar } from './components/LeftFilterSidebar';
 import { FabricGridView } from './components/FabricGridView';
 import { NameDriveModal } from './components/NameDriveModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import {
+  FloatingBuyerBar,
+  pickBuyerDotClass,
+  type BuyerPillItem,
+} from './components/FloatingBuyerBar';
 
 const TrimsGridView = lazyWithRetry(() =>
   import('./components/TrimsGridView').then((m) => ({ default: m.TrimsGridView }))
@@ -3431,8 +3436,88 @@ export default function App() {
     [openRightPanel]
   );
 
+  // Live bottom buyer pill bar (matching reference screenshot: ● Levi's N | ● Orbico N | ● Liverpool N ...)
+  const buyerBarItems: BuyerPillItem[] = useMemo(() => {
+    if (activePage === 'history') return [];
+    if (activePage === 'testReports') {
+      const accounts: TestReportAccount[] = ["Levi's", 'Orbico', 'Liverpool'];
+      return accounts.map((acct, i) => ({
+        id: acct,
+        label: acct,
+        count: testReportRows.filter((r) => r.account === acct).length,
+        dotColorClass: pickBuyerDotClass(acct, i),
+      }));
+    }
+
+    const sourceBuyers =
+      activePage === 'fabric'
+        ? fabricRows.map((r) => (r.buyer || '').trim())
+        : activePage === 'trims'
+          ? trimsRows.map((r) => (r.buyer || '').trim())
+          : summaryEntities.flatMap((e) => e.buyers.map((b) => b.trim()));
+
+    const counts = new Map<string, number>();
+    for (const b of sourceBuyers) {
+      if (!b) continue;
+      counts.set(b, (counts.get(b) || 0) + 1);
+    }
+
+    const preferredOrder = ["Levi's", 'Orbico', 'Liverpool', ...Array.from(counts.keys()).sort()];
+    const seen = new Set<string>();
+    const out: BuyerPillItem[] = [
+      {
+        id: 'ALL',
+        label: 'All',
+        count:
+          activePage === 'fabric'
+            ? fabricRows.length
+            : activePage === 'trims'
+              ? trimsRows.length
+              : summaryEntities.length,
+        dotColorClass: 'bg-slate-400',
+      },
+    ];
+    let idx = 0;
+    for (const name of preferredOrder) {
+      const key = name.trim();
+      if (!key || key.toLowerCase() === 'gap' || seen.has(key.toLowerCase())) continue;
+      seen.add(key.toLowerCase());
+      // Match existing buyer key casing if present in data
+      let actualLabel = key;
+      let count = 0;
+      for (const [k, v] of counts.entries()) {
+        if (k.toLowerCase() === key.toLowerCase()) {
+          actualLabel = k;
+          count = v;
+          break;
+        }
+      }
+      out.push({
+        id: actualLabel,
+        label: actualLabel,
+        count,
+        dotColorClass: pickBuyerDotClass(actualLabel, idx++),
+      });
+    }
+    return out;
+  }, [activePage, fabricRows, trimsRows, summaryEntities, testReportRows]);
+
+  const activeBuyerPillId =
+    activePage === 'testReports' ? activeTestAccount : filters.buyer || 'ALL';
+
+  const handleSelectBuyerPill = useCallback(
+    (id: string) => {
+      if (activePage === 'testReports') {
+        handleSelectTestAccount(id as TestReportAccount);
+      } else {
+        handleBuyerFilterChange(id);
+      }
+    },
+    [activePage, handleSelectTestAccount, handleBuyerFilterChange]
+  );
+
   return (
-    <div className="flex flex-col h-screen select-none p-2.5 gap-2.5">
+    <div className="flex flex-col h-screen select-none p-2 gap-1.5 bg-[#f3f5f8]">
       {/* 1. Compact Floating Liquid Glass Top Bar */}
       <TopBar
         activePage={activePage}
@@ -3469,7 +3554,7 @@ export default function App() {
       />
 
       {/* 2. Zero-Overlap In-Flow Flexbox Workspace */}
-      <div className="flex-1 flex min-h-0 overflow-hidden gap-2.5">
+      <div className="flex-1 flex min-h-0 overflow-hidden gap-1.5">
         {/* 2A. Left Filter Sidebar */}
         <LeftFilterSidebar
           expanded={leftExpanded}
@@ -3496,30 +3581,30 @@ export default function App() {
         />
 
         {/* 2B. Center Main Viewport */}
-        <main className="flex-1 min-w-0 flex flex-col overflow-hidden liquid-glass-workspace rounded-[20px]">
-          {/* Active Filter Chips Strip */}
+        <main className="flex-1 min-w-0 flex flex-col overflow-hidden bg-white rounded-[18px] border border-slate-200/80 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)]">
+          {/* Active Filter Chips Strip (single-line scrollable so it never pushes data off-screen) */}
           {activeChips.length > 0 && (
-            <div className="bg-white/55 border-b border-slate-900/8 px-3.5 py-1.5 flex flex-wrap items-center gap-1.5 shrink-0">
-              <span className="text-[11px] font-semibold text-slate-500">Active filters:</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {activeChips.map((c) => (
-                  <button
-                    key={`${c.type}-${c.key}`}
-                    type="button"
-                    onClick={() => handleRemoveChip(c)}
-                    className="mac-btn-glass inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-800 text-[11px] font-medium cursor-pointer"
-                  >
-                    <span>{c.label}</span>
-                    <span aria-hidden="true" className="font-bold">
-                      ×
-                    </span>
-                  </button>
-                ))}
-              </div>
+            <div className="bg-sky-50/75 border-b border-slate-200/80 px-2.5 py-1 flex items-center gap-1.5 shrink-0 overflow-x-auto thin-scroll flex-nowrap">
+              <span className="text-[11px] font-semibold text-slate-600 shrink-0 whitespace-nowrap">
+                Active:
+              </span>
+              {activeChips.map((c) => (
+                <button
+                  key={`${c.type}-${c.key}`}
+                  type="button"
+                  onClick={() => handleRemoveChip(c)}
+                  className="bg-white border border-slate-200 inline-flex items-center gap-1 px-2 py-0.5 rounded-md hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-800 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <span>{c.label}</span>
+                  <span aria-hidden="true" className="font-bold">
+                    ×
+                  </span>
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={handleClearAllFilters}
-                className="ml-auto text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                className="ml-auto text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer whitespace-nowrap shrink-0 pl-2"
               >
                 Clear all
               </button>
@@ -3737,6 +3822,15 @@ export default function App() {
           </ErrorBoundary>
         )}
       </div>
+
+      {/* 3. Floating Bottom Buyer Pill Switcher (Reference Screenshot Layout) */}
+      {buyerBarItems.length > 0 && (
+        <FloatingBuyerBar
+          items={buyerBarItems}
+          activeId={activeBuyerPillId}
+          onSelect={handleSelectBuyerPill}
+        />
+      )}
 
       {/* Full-Window Drag & Drop Overlay */}
       {dragActive && (

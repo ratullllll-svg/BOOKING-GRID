@@ -441,7 +441,9 @@ export const LeftFilterSidebar: React.FC<LeftFilterSidebarProps> = memo(({
     <aside
       aria-label="Filters and Views Sidebar"
       style={{ width: expanded ? 328 : 48 }}
-      className="liquid-glass rounded-[20px] flex flex-row overflow-hidden shrink-0 z-20 transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+      className={`bg-white border border-slate-200/80 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] rounded-[18px] flex-row overflow-hidden shrink-0 z-20 transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        expanded ? 'flex' : 'hidden md:flex'
+      }`}
     >
       {/* Persistent 48px Interactive Icon Rail */}
       <div className="flex flex-col items-center py-3 gap-2 h-full w-[48px] shrink-0">

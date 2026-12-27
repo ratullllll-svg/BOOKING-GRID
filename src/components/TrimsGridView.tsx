@@ -2,11 +2,15 @@ import React, { memo, useMemo } from 'react';
 import {
   BellRing,
   Calendar,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   FileSearch,
   FileText,
+  LayoutGrid,
   Receipt,
+  SlidersHorizontal,
+  Table2,
   Trash2,
 } from 'lucide-react';
 import { DEFAULT_BUYERS, DEFAULT_SAMPLINGS, DEFAULT_SEASONS } from '../data/demoData';
@@ -25,6 +29,8 @@ import {
 } from '../utils/merchLogic';
 import { BulkSelectionBar } from './BulkSelectionBar';
 import { BuyerSeasonSamplingBar } from './BuyerSeasonSamplingBar';
+import { FloatingBulkBar } from './FloatingBulkBar';
+import { TrimsCardsView } from './TrimsCardsView';
 
 interface TrimsGridViewProps {
   allRows: TrimsRow[];
@@ -382,7 +388,17 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
   onSelectSampling,
   onClearSectionFilters,
 }) => {
+  const [filtersOpen, setFiltersOpen] = React.useState(false);
+  const [bulkOpen, setBulkOpen] = React.useState(false);
+  const [displayMode, setDisplayMode] = React.useState<'cards' | 'table'>('cards');
+  const [bulkAction, setBulkAction] = React.useState('green');
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const hasSelection = selectedIds.length > 0;
+  const showBulkBar = displayMode === 'table' && (bulkOpen || hasSelection);
+  const activeSectionFilterCount =
+    (selectedBuyer !== 'ALL' ? 1 : 0) +
+    (selectedSeason !== 'ALL' ? 1 : 0) +
+    (selectedSampling !== 'ALL' ? 1 : 0);
   const allVisibleSelected =
     filteredRows.length > 0 && filteredRows.every((r) => selectedSet.has(r.id));
 
@@ -444,16 +460,49 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
 
   return (
     <>
-      {/* Sub-Bar */}
-      <div className="bg-white/85 border-b border-slate-900/8 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
-          <div className="liquid-glass-track flex items-center p-0.5 rounded-full text-[11px] font-semibold max-w-full overflow-x-auto thin-scroll">
+      {/* Single Compact 40px Toolbar — Cards | Table + Filters + Stats */}
+      <div className="bg-white border-b border-slate-200/80 px-2.5 h-[40px] flex items-center justify-between gap-2 shrink-0 overflow-x-auto thin-scroll flex-nowrap">
+        <div className="flex items-center gap-2 shrink-0">
+          <div
+            aria-label="Trims display layout"
+            className="flex items-center bg-slate-100 p-0.5 rounded-full text-[11px] font-semibold shrink-0"
+          >
+            <button
+              type="button"
+              aria-pressed={displayMode === 'cards'}
+              onClick={() => setDisplayMode('cards')}
+              className={`h-[26px] px-2.5 rounded-full inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                displayMode === 'cards'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="w-3 h-3" />
+              <span>Cards</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={displayMode === 'table'}
+              onClick={() => setDisplayMode('table')}
+              className={`h-[26px] px-2.5 rounded-full inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                displayMode === 'table'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Table2 className="w-3 h-3" />
+              <span>Table</span>
+            </button>
+          </div>
+
+          {displayMode === 'table' && (
+          <div className="liquid-glass-track flex items-center p-0.5 rounded-lg text-[11px] font-semibold shrink-0">
             {(
               [
                 { id: 'supplier_cat', label: 'Supplier → Cat' },
                 { id: 'supplier', label: 'By Supplier' },
                 { id: 'buyer_season_sampling', label: 'Buyer · Season · Sampling' },
-                { id: 'flat', label: 'Flat Grid' },
+                { id: 'flat', label: 'Flat' },
               ] as const
             ).map((opt) => {
               const active = viewMode === opt.id;
@@ -462,53 +511,95 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeViewMode(opt.id)}
-                  className={`relative px-3 py-1 rounded-full cursor-pointer whitespace-nowrap transition-colors ${
-                    active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
+                  className={`px-2.5 py-0.5 rounded-md cursor-pointer whitespace-nowrap transition-colors ${
+                    active ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="liquid-glass-lens absolute inset-0 rounded-full"
-                    />
-                  )}
-                  <span className="relative z-10">{opt.label}</span>
+                  {opt.label}
                 </button>
               );
             })}
           </div>
+          )}
 
-          {viewMode !== 'flat' && (
-            <div className="flex items-center gap-2 text-[11px]">
+          {displayMode === 'table' && viewMode !== 'flat' && (
+            <div className="hidden md:flex items-center gap-1.5 text-[11px] shrink-0">
               <button
                 type="button"
                 onClick={() => onToggleAllGroups(false)}
-                className="font-semibold text-[#0071e3] hover:underline cursor-pointer"
+                className="font-semibold text-[#0071e3] hover:underline cursor-pointer whitespace-nowrap"
               >
-                Expand All
+                Expand
               </button>
               <span className="text-slate-300" aria-hidden="true">
-                |
+                /
               </span>
               <button
                 type="button"
                 onClick={() => onToggleAllGroups(true)}
-                className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer whitespace-nowrap"
               >
-                Collapse All
+                Collapse
               </button>
             </div>
           )}
+
+          <span className="h-4 w-px bg-slate-200 shrink-0" aria-hidden="true" />
+
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((v) => !v)}
+            className={`h-[26px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              filtersOpen || activeSectionFilterCount > 0
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>Filters{activeSectionFilterCount > 0 ? ` (${activeSectionFilterCount})` : ''}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={showBulkBar}
+            onClick={() => {
+              if (displayMode === 'table') {
+                setBulkOpen((v) => !v);
+              } else if (allVisibleSelected) {
+                onClearSelection();
+              } else {
+                onSelectAllVisible();
+              }
+            }}
+            className={`h-[26px] px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              showBulkBar || hasSelection
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+            }`}
+          >
+            <CheckSquare className="w-3 h-3" />
+            <span>
+              {displayMode === 'table'
+                ? hasSelection
+                  ? `Selected (${selectedIds.length})`
+                  : 'Select'
+                : allVisibleSelected
+                  ? 'Deselect All'
+                  : hasSelection
+                    ? `${selectedIds.length} Selected`
+                    : `Select All (${filteredRows.length})`}
+            </span>
+          </button>
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] font-mono text-slate-600 tabular-nums">
+        <div className="flex items-center gap-2 text-[11px] font-mono text-slate-600 tabular-nums shrink-0 whitespace-nowrap">
           <span>
-            Rows: <strong className="text-slate-900">{filteredRows.length}</strong> /{' '}
-            {allRows.length}
+            <strong className="text-slate-900">{filteredRows.length}</strong>/{allRows.length} rows
           </span>
           <span aria-hidden="true">·</span>
           <span>
-            Act. Book Qty: <strong className="text-slate-900">{fmtNum(totalActQty)}</strong>
+            Act. Qty <strong className="text-slate-900">{fmtNum(totalActQty)}</strong>
           </span>
         </div>
       </div>
@@ -522,20 +613,58 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
         onSelectSeason={onSelectSeason}
         onSelectSampling={onSelectSampling}
         onClearSection={onClearSectionFilters}
+        expanded={filtersOpen}
+        drawerOnly
       />
 
-      <BulkSelectionBar
-        visibleCount={filteredRows.length}
-        selectedCount={selectedIds.length}
-        allVisibleSelected={allVisibleSelected}
-        itemLabel="trim items"
-        onSelectAll={onSelectAllVisible}
-        onClearSelection={onClearSelection}
-        onDeleteSelected={onDeleteSelected}
-        onSelectAllAndDelete={onDeleteAllVisible}
-      />
+      {showBulkBar && (
+        <BulkSelectionBar
+          visibleCount={filteredRows.length}
+          selectedCount={selectedIds.length}
+          allVisibleSelected={allVisibleSelected}
+          itemLabel="trim items"
+          onSelectAll={onSelectAllVisible}
+          onClearSelection={onClearSelection}
+          onDeleteSelected={onDeleteSelected}
+          onSelectAllAndDelete={onDeleteAllVisible}
+        />
+      )}
 
-      {/* Main Scrollable Grid */}
+      {/* Main View: Reference Card Tracker OR Full Editable Spreadsheet Table */}
+      {displayMode === 'cards' ? (
+        <>
+          <TrimsCardsView
+            rows={filteredRows}
+            fabricRows={fabricRows}
+            supplierProfiles={supplierProfiles}
+            millProfiles={millProfiles}
+            selectedSet={selectedSet}
+            onToggleRowSelect={onToggleRowSelect}
+            onUpdateCell={onUpdateCell}
+            onCycleFlag={onCycleFlag}
+            onDeleteRow={onDeleteRow}
+            onOpenRightPanel={onOpenRightPanel}
+          />
+          <FloatingBulkBar
+            selectedCount={selectedIds.length}
+            options={[
+              { value: 'green', label: 'Flag: Green / Done' },
+              { value: 'red', label: 'Flag: Red / Issue' },
+              { value: 'default', label: 'Flag: Clear' },
+            ]}
+            selectedOption={bulkAction}
+            onChangeOption={setBulkAction}
+            markDoneLabel="Apply Flag"
+            onMarkDone={() => {
+              selectedIds.forEach((id) =>
+                onUpdateCell(id, 'rowColor', bulkAction as TrimsRow['rowColor'])
+              );
+            }}
+            onDeleteSelected={onDeleteSelected}
+            onClearSelection={onClearSelection}
+          />
+        </>
+      ) : (
       <div className="flex-1 overflow-auto thin-scroll relative">
         <table className="border-collapse w-max min-w-full text-xs">
           <thead className="sticky-thead">
@@ -925,6 +1054,7 @@ export const TrimsGridView: React.FC<TrimsGridViewProps> = ({
           </tbody>
         </table>
       </div>
+      )}
 
       <datalist id="trims-buyer-opts">
         {DEFAULT_BUYERS.map((b) => (

@@ -4,8 +4,9 @@ import {
   Download,
   Edit3,
   Layers,
-  Layers3,
+  LayoutGrid,
   SlidersHorizontal,
+  Table2,
   X,
 } from 'lucide-react';
 import type {
@@ -20,6 +21,8 @@ import type {
   SummaryKpiFilter,
   SummaryViewMode,
 } from '../types';
+import { FloatingBulkBar } from './FloatingBulkBar';
+import { SummaryCardsView } from './SummaryCardsView';
 
 export interface SummaryTargetEntity {
   entityType: EntityType;
@@ -112,6 +115,9 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
   const [batchReadyDate, setBatchReadyDate] = useState('');
   const [batchEta, setBatchEta] = useState('');
   const [batchInhouseDate, setBatchInhouseDate] = useState('');
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [displayMode, setDisplayMode] = useState<'cards' | 'table'>('cards');
+  const [bulkSummaryAction, setBulkSummaryAction] = useState('inhouse');
 
   const isSeparated = viewMode !== 'combined';
 
@@ -527,11 +533,46 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
     );
   };
 
+  const activeCategoryCount =
+    (selectedSeason !== 'ALL' ? 1 : 0) + (selectedBuyer !== 'ALL' ? 1 : 0);
+
   return (
     <>
-      <div className="bg-white/85 border-b border-slate-900/8 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="liquid-glass-track flex items-center p-0.5 rounded-full text-[11px] font-semibold">
+      <div className="bg-white border-b border-slate-200/80 px-2.5 h-[40px] flex items-center justify-between gap-2 shrink-0 overflow-x-auto thin-scroll flex-nowrap">
+        <div className="flex items-center gap-2 shrink-0">
+          <div
+            aria-label="Summary display layout"
+            className="flex items-center bg-slate-100 p-0.5 rounded-full text-[11px] font-semibold shrink-0"
+          >
+            <button
+              type="button"
+              aria-pressed={displayMode === 'cards'}
+              onClick={() => setDisplayMode('cards')}
+              className={`h-[26px] px-2.5 rounded-full inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                displayMode === 'cards'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="w-3 h-3" />
+              <span>Cards</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={displayMode === 'table'}
+              onClick={() => setDisplayMode('table')}
+              className={`h-[26px] px-2.5 rounded-full inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                displayMode === 'table'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Table2 className="w-3 h-3" />
+              <span>Table</span>
+            </button>
+          </div>
+
+          <div className="liquid-glass-track flex items-center p-0.5 rounded-lg text-[11px] font-semibold shrink-0">
             {(
               [
                 { id: 'ALL', label: `All (${allEntities.length})` },
@@ -545,17 +586,11 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeFilterType(opt.id)}
-                  className={`relative px-3 py-1 rounded-full cursor-pointer whitespace-nowrap transition-colors ${
-                    active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
+                  className={`px-2.5 py-0.5 rounded-md cursor-pointer whitespace-nowrap transition-colors ${
+                    active ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="liquid-glass-lens absolute inset-0 rounded-full"
-                    />
-                  )}
-                  <span className="relative z-10">{opt.label}</span>
+                  {opt.label}
                 </button>
               );
             })}
@@ -563,13 +598,13 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
 
           <div
             aria-label="Summary view grouping"
-            className="liquid-glass-track flex items-center p-0.5 rounded-full text-[11px] font-semibold"
+            className="liquid-glass-track flex items-center p-0.5 rounded-lg text-[11px] font-semibold shrink-0"
           >
             {(
               [
                 { id: 'season_buyer', label: 'Season & Buyer' },
-                { id: 'separated', label: 'Separated Rows' },
-                { id: 'combined', label: 'Combined Supplier' },
+                { id: 'separated', label: 'Separated' },
+                { id: 'combined', label: 'Combined' },
               ] as const
             ).map((opt) => {
               const active = viewMode === opt.id;
@@ -578,238 +613,244 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeViewMode(opt.id)}
-                  className={`relative px-3 py-1 rounded-full cursor-pointer whitespace-nowrap transition-colors ${
-                    active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
+                  className={`px-2.5 py-0.5 rounded-md cursor-pointer whitespace-nowrap transition-colors ${
+                    active ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="liquid-glass-lens absolute inset-0 rounded-full"
-                    />
-                  )}
-                  <span className="relative z-10">{opt.label}</span>
+                  {opt.label}
                 </button>
               );
             })}
           </div>
+
+          <span className="h-4 w-px bg-slate-200 shrink-0" aria-hidden="true" />
+
+          <button
+            type="button"
+            aria-expanded={categoriesOpen}
+            onClick={() => setCategoriesOpen((v) => !v)}
+            className={`h-[26px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              categoriesOpen || activeCategoryCount > 0
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>Categories{activeCategoryCount > 0 ? ` (${activeCategoryCount})` : ''}</span>
+          </button>
         </div>
 
         <button
           type="button"
           onClick={onExportSummary}
-          className="mac-btn-emerald px-3.5 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          className="mac-btn-emerald h-[26px] px-2.5 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
         >
-          <Download className="w-3.5 h-3.5" />
-          <span>Export Summary .xlsx</span>
+          <Download className="w-3 h-3" />
+          <span>Export .xlsx</span>
         </button>
       </div>
 
-      {/* Season & Buyer Category Filter Strip */}
-      <div
-        aria-label="Summary Season and Buyer Categories"
-        className="bg-white/50 border-b border-slate-900/8 px-3.5 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 shrink-0"
-      >
-        <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 shrink-0">
-          <Layers3 className="w-3.5 h-3.5 text-[#0071e3]" />
-          <span>Categories:</span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5">
-            Season
-          </span>
-          <button
-            type="button"
-            onClick={() => onSelectSeason('ALL')}
-            className={pillCls(selectedSeason === 'ALL')}
-          >
-            <span>All</span>
-          </button>
-          {seasonCounts.map(([season, count]) => {
-            const active = selectedSeason === season;
-            return (
-              <button
-                key={season}
-                type="button"
-                onClick={() => onSelectSeason(active ? 'ALL' : season)}
-                className={pillCls(active)}
-              >
-                <span>{season}</span>
-                <span
-                  className={`font-mono text-[10px] tabular-nums ${
-                    active ? 'text-slate-300' : 'text-slate-500'
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <span className="h-3.5 w-px bg-slate-900/12 hidden sm:inline-block" aria-hidden="true" />
-
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5">
-            Buyer
-          </span>
-          <button
-            type="button"
-            onClick={() => onSelectBuyer('ALL')}
-            className={pillCls(selectedBuyer === 'ALL')}
-          >
-            <span>All</span>
-          </button>
-          {buyerCounts.map(([buyer, count]) => {
-            const active = selectedBuyer === buyer;
-            return (
-              <button
-                key={buyer}
-                type="button"
-                onClick={() => onSelectBuyer(active ? 'ALL' : buyer)}
-                className={pillCls(active)}
-              >
-                <span>{buyer}</span>
-                <span
-                  className={`font-mono text-[10px] tabular-nums ${
-                    active ? 'text-slate-300' : 'text-slate-500'
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {hasCategoryFilter && (
-          <button
-            type="button"
-            onClick={onClearCategoryFilters}
-            className="ml-auto inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-          >
-            <X className="w-3 h-3" />
-            <span>Reset Category</span>
-          </button>
-        )}
-      </div>
-
-      <div className="flex-1 overflow-auto thin-scroll p-4 md:p-5">
-        <div className="space-y-4 max-w-[1440px] mx-auto">
-          {/* 4 Clickable KPI Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-            {kpiCards.map((card) => {
-              const active = kpiFilter === card.key;
+      {/* Collapsible Season & Buyer Category Filter Drawer */}
+      {categoriesOpen && (
+        <div
+          aria-label="Summary Season and Buyer Categories"
+          className="bg-slate-50/90 border-b border-slate-200/80 px-2.5 py-1.5 flex flex-col gap-1.5 shrink-0"
+        >
+          <div className="flex items-center gap-1 overflow-x-auto thin-scroll flex-nowrap">
+            <span className="text-[11px] font-semibold text-slate-500 w-[56px] shrink-0">
+              Season
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectSeason('ALL')}
+              className={pillCls(selectedSeason === 'ALL')}
+            >
+              All
+            </button>
+            {seasonCounts.map(([season, count]) => {
+              const active = selectedSeason === season;
               return (
                 <button
-                  key={card.key}
+                  key={season}
                   type="button"
-                  aria-pressed={active}
-                  onClick={() => onChangeKpiFilter(active && card.key !== 'ALL' ? 'ALL' : card.key)}
-                  className={`text-left p-4 rounded-[22px] liquid-glass transition-transform duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer ${
-                    active ? 'ring-2 ring-[#0071e3] bg-white/95' : 'hover:bg-white/90'
-                  }`}
+                  onClick={() => onSelectSeason(active ? 'ALL' : season)}
+                  className={pillCls(active)}
                 >
-                  <div className="text-[11px] font-semibold text-slate-500">{card.title}</div>
-                  <div className={`text-2xl font-bold font-mono tabular-nums mt-1 ${card.accent}`}>
-                    {card.val}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">{card.sub}</div>
+                  <span>{season}</span>
+                  <span
+                    className={`font-mono text-[10px] tabular-nums ${
+                      active ? 'text-slate-300' : 'text-slate-500'
+                    }`}
+                  >
+                    {count}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          {/* Selection & Multi-Supplier Bulk Edit Bar */}
-          <div
-            className={`rounded-[20px] border px-3.5 py-2.5 transition-colors ${
-              selectedEntities.length > 0
-                ? 'bg-blue-50/90 border-blue-200/90 shadow-sm'
-                : 'bg-white/80 border-slate-900/10'
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono text-[11px] font-bold tabular-nums ${
-                    selectedEntities.length > 0
-                      ? 'bg-[#0071e3] text-white shadow-sm'
-                      : 'bg-slate-900/7 text-slate-700'
-                  }`}
+          <div className="flex items-center gap-1 overflow-x-auto thin-scroll flex-nowrap">
+            <span className="text-[11px] font-semibold text-slate-500 w-[56px] shrink-0">
+              Buyer
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectBuyer('ALL')}
+              className={pillCls(selectedBuyer === 'ALL')}
+            >
+              All
+            </button>
+            {buyerCounts.map(([buyer, count]) => {
+              const active = selectedBuyer === buyer;
+              return (
+                <button
+                  key={buyer}
+                  type="button"
+                  onClick={() => onSelectBuyer(active ? 'ALL' : buyer)}
+                  className={pillCls(active)}
                 >
-                  <CheckSquare className="w-3.5 h-3.5" />
-                  <span>{selectedEntities.length} selected</span>
-                </span>
+                  <span>{buyer}</span>
+                  <span
+                    className={`font-mono text-[10px] tabular-nums ${
+                      active ? 'text-slate-300' : 'text-slate-500'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
 
+            {hasCategoryFilter && (
+              <button
+                type="button"
+                onClick={onClearCategoryFilters}
+                className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <X className="w-3 h-3" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Single-Line Inline KPI Status & Quick Select Strip */}
+      <div className="bg-slate-50/85 border-b border-slate-200/80 px-2.5 h-[30px] flex items-center justify-between gap-3 shrink-0 overflow-x-auto thin-scroll flex-nowrap">
+        <div className="flex items-center gap-1 text-[11px] whitespace-nowrap shrink-0">
+          {kpiCards.map((card, idx) => {
+            const active = kpiFilter === card.key;
+            const shortLabel =
+              card.key === 'ALL'
+                ? 'All'
+                : card.key === 'pending'
+                  ? 'Pending'
+                  : card.key === 'alerts'
+                    ? 'Alerts'
+                    : card.title;
+            return (
+              <React.Fragment key={card.key}>
+                {idx > 0 && (
+                  <span className="text-slate-300 select-none" aria-hidden="true">
+                    ·
+                  </span>
+                )}
                 <button
                   type="button"
-                  disabled={displayList.length === 0}
-                  onClick={() => onToggleSelectAllVisible(visibleKeys, !allVisibleSelected)}
-                  aria-label={
-                    allVisibleSelected
-                      ? 'Deselect all visible suppliers and mills'
-                      : `Select all ${displayList.length} visible suppliers and mills`
-                  }
-                  className="mac-btn-glass h-[28px] px-3 rounded-full disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-semibold text-slate-800 hover:text-[#005bb5] cursor-pointer whitespace-nowrap"
+                  aria-pressed={active}
+                  title={`${card.title} — ${card.sub}`}
+                  onClick={() => onChangeKpiFilter(active && card.key !== 'ALL' ? 'ALL' : card.key)}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-slate-900 text-white font-semibold'
+                      : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 font-medium'
+                  }`}
                 >
-                  {allVisibleSelected ? 'Deselect All' : `Select All (${displayList.length})`}
+                  <span>{shortLabel}</span>
+                  <span
+                    className={`font-mono font-bold tabular-nums ${
+                      active ? 'text-white' : card.accent
+                    }`}
+                  >
+                    {card.val}
+                  </span>
                 </button>
+              </React.Fragment>
+            );
+          })}
+        </div>
 
-                {selectedEntities.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={onClearSelection}
-                    className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full bg-white/80 border border-slate-200 text-[11px] font-semibold text-slate-600 hover:text-rose-600 cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                    <span>Clear</span>
-                  </button>
-                )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={displayList.length === 0}
+            onClick={() => onToggleSelectAllVisible(visibleKeys, !allVisibleSelected)}
+            aria-label={
+              allVisibleSelected
+                ? 'Deselect all visible suppliers and mills'
+                : `Select all ${displayList.length} visible suppliers and mills`
+            }
+            className={`h-[22px] px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+              selectedEntities.length > 0
+                ? 'bg-[#0071e3] text-white'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <CheckSquare className="w-3 h-3" />
+            <span>
+              {allVisibleSelected
+                ? `Deselect (${selectedEntities.length})`
+                : selectedEntities.length > 0
+                  ? `${selectedEntities.length} selected`
+                  : `Select All (${displayList.length})`}
+            </span>
+          </button>
 
-                {selectedEntities.length === 1 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenRightPanel(
-                        selectedEntities[0].entityType,
-                        selectedEntities[0].name,
-                        'inDate',
-                        isSeparated ? selectedEntities[0].season : undefined,
-                        isSeparated ? selectedEntities[0].buyer : undefined
-                      )
-                    }
-                    className="mac-btn-primary h-[28px] px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>
-                      Edit All Details ({selectedEntities[0].name}
-                      {isSeparated ? ` · ${selectedEntities[0].buyer}` : ''})
-                    </span>
-                  </button>
-                )}
+          {selectedEntities.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearSelection}
+              className="h-[22px] px-1.5 rounded-md bg-white border border-slate-200 text-[11px] font-semibold text-slate-600 hover:text-rose-600 inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <X className="w-3 h-3" />
+              <span>Clear</span>
+            </button>
+          )}
+        </div>
+      </div>
 
-                {multiSyncActive && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-100/90 border border-indigo-200 text-indigo-900 text-[11px] font-semibold">
-                    <Layers className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
-                    <span>
-                      Multi-Edit Sync ON: Edit any field on one checked row to update all{' '}
-                      {selectedEntities.length} selected
-                    </span>
-                  </span>
-                )}
-
-                {selectedEntities.length === 0 && (
-                  <span className="text-[11px] text-slate-500">
-                    Suppliers serving multiple Seasons or Buyers appear separately under each
-                    category. Edit any cell or check rows to bulk update.
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {selectedEntities.length > 0 && (
-              <div className="mt-2.5 pt-2.5 border-t border-blue-200/75 flex flex-wrap items-center gap-2 text-[11px]">
+      {/* Conditional Multi-Supplier Bulk Edit Bar (Table mode) */}
+      {displayMode === 'table' && selectedEntities.length > 0 && (
+        <div className="bg-blue-50/90 border-b border-blue-200/90 px-2.5 py-1.5 shrink-0 overflow-x-auto thin-scroll">
+          <div className="flex items-center gap-2 text-[11px] flex-nowrap whitespace-nowrap">
+            {selectedEntities.length === 1 && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenRightPanel(
+                    selectedEntities[0].entityType,
+                    selectedEntities[0].name,
+                    'inDate',
+                    isSeparated ? selectedEntities[0].season : undefined,
+                    isSeparated ? selectedEntities[0].buyer : undefined
+                  )
+                }
+                className="mac-btn-primary h-[26px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>
+                  Edit Details ({selectedEntities[0].name}
+                  {isSeparated ? ` · ${selectedEntities[0].buyer}` : ''})
+                </span>
+              </button>
+            )}
+            {multiSyncActive && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-100/90 border border-indigo-200 text-indigo-900 font-semibold shrink-0">
+                <Layers className="w-3 h-3 text-indigo-700 shrink-0" />
+                <span>Multi-Edit Sync ({selectedEntities.length})</span>
+              </span>
+            )}
+              <div className="flex items-center gap-2 text-[11px] flex-nowrap">
                 <span className="font-bold text-slate-700 mr-1">
                   Apply to all {selectedEntities.length} selected:
                 </span>
@@ -1033,17 +1074,69 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onQuickClearInhouseForTargets(selectedTargets)}
-                  className="mac-btn-glass h-[28px] px-2.5 rounded-full text-[11px] font-semibold text-slate-700 hover:text-rose-600 cursor-pointer"
+                  className="mac-btn-glass h-[26px] px-2.5 rounded-md text-[11px] font-semibold text-slate-700 hover:text-rose-600 cursor-pointer shrink-0"
                 >
                   Clear Inhouse
                 </button>
               </div>
-            )}
           </div>
+        </div>
+      )}
 
-          {/* Exact Excel Gold-Header Editable Summary Table */}
-          <div className="overflow-x-auto rounded-[20px] shadow-md border border-white/85 bg-white/95">
-            <table className="excel-summary-table w-full border-collapse">
+      {/* Main View: Reference Card Tracker OR Editable Gold-Header Summary Table */}
+      {displayMode === 'cards' ? (
+        <>
+          <SummaryCardsView
+            entities={displayList}
+            isSeparated={isSeparated}
+            selectedSet={selectedSet}
+            onToggleSelectKey={onToggleSelectKey}
+            onOpenRightPanel={onOpenRightPanel}
+            onUpdateProfileFieldsForTargets={onUpdateProfileFieldsForTargets}
+            onQuickMakeReqForTargets={onQuickMakeReqForTargets}
+            onQuickMarkInhouseForTargets={onQuickMarkInhouseForTargets}
+            onQuickClearInhouseForTargets={onQuickClearInhouseForTargets}
+            resolveTargets={resolveTargets}
+          />
+          <FloatingBulkBar
+            selectedCount={selectedEntities.length}
+            options={[
+              { value: 'inhouse', label: 'Mark Inhouse' },
+              { value: 'req', label: 'Check & Make Req' },
+              { value: 'pi_approved', label: 'PI Approved' },
+              { value: 'docs_yes', label: 'Docs Shared: Yes' },
+              { value: 'clear_inhouse', label: 'Clear Inhouse' },
+            ]}
+            selectedOption={bulkSummaryAction}
+            onChangeOption={setBulkSummaryAction}
+            markDoneLabel="Mark Done"
+            onMarkDone={() => {
+              if (bulkSummaryAction === 'inhouse') {
+                onQuickMarkInhouseForTargets(selectedTargets);
+              } else if (bulkSummaryAction === 'req') {
+                onQuickMakeReqForTargets(selectedTargets);
+              } else if (bulkSummaryAction === 'pi_approved') {
+                onUpdateProfileFieldsForTargets(
+                  selectedTargets,
+                  { piStatus: 'Approved' },
+                  `Approved PI on ${selectedTargets.length} selected`
+                );
+              } else if (bulkSummaryAction === 'docs_yes') {
+                onUpdateProfileFieldsForTargets(
+                  selectedTargets,
+                  { docsShared: 'Yes' },
+                  `Marked Docs Shared on ${selectedTargets.length} selected`
+                );
+              } else if (bulkSummaryAction === 'clear_inhouse') {
+                onQuickClearInhouseForTargets(selectedTargets);
+              }
+            }}
+            onClearSelection={onClearSelection}
+          />
+        </>
+      ) : (
+      <div className="flex-1 overflow-auto thin-scroll bg-white/95">
+        <table className="excel-summary-table w-full border-collapse">
               <thead>
                 <tr>
                   <th className="w-[28px] text-center">
@@ -1136,8 +1229,7 @@ export const SummaryDashboardView: React.FC<SummaryDashboardViewProps> = ({
               </tbody>
             </table>
           </div>
-        </div>
-      </div>
+      )}
     </>
   );
 };

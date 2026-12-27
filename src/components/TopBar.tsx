@@ -145,8 +145,8 @@ export const TopBar: React.FC<TopBarProps> = memo(({
   ];
 
   return (
-    <header className="h-[52px] liquid-glass rounded-[20px] px-3 flex items-center justify-between gap-2 xl:gap-3 shrink-0 z-30 overflow-x-auto md:overflow-visible thin-scroll">
-      {/* Left: Sidebar Toggle, Brand, 3-Page Liquid Segmented Switcher */}
+    <header className="h-[52px] bg-white rounded-[18px] border border-slate-200/80 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] px-3 flex items-center justify-between gap-2 shrink-0 z-30 overflow-x-auto md:overflow-visible thin-scroll">
+      {/* Left: Brand Lockup & Primary Workspace Views */}
       <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
@@ -154,28 +154,28 @@ export const TopBar: React.FC<TopBarProps> = memo(({
           aria-label="Toggle Filter Sidebar"
           aria-expanded={leftExpanded}
           title="Toggle Filter Sidebar"
-          className="relative w-8 h-8 rounded-full flex items-center justify-center text-slate-700 mac-btn-glass cursor-pointer shrink-0"
+          className="relative w-9 h-9 rounded-full flex items-center justify-center text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 cursor-pointer shrink-0 transition-colors"
         >
           <PanelLeft className="w-4 h-4" />
           {activeFilterCount > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#0071e3] text-white font-mono text-[9px] font-bold flex items-center justify-center tabular-nums shadow-sm ring-2 ring-white">
+            <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-slate-900 text-white font-mono text-[9px] font-bold flex items-center justify-center tabular-nums shadow-sm ring-2 ring-white">
               {activeFilterCount}
             </span>
           )}
         </button>
 
-        <div className="flex items-center gap-2 pr-0.5 shrink-0">
-          <span className="w-7 h-7 rounded-[10px] bg-gradient-to-b from-slate-800 to-slate-950 text-white font-mono text-[11px] font-bold flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_10px_rgba(15,23,42,0.22)]">
+        <div className="flex items-center gap-2 pr-1 shrink-0">
+          <span className="w-8 h-8 rounded-[10px] border border-slate-200 bg-white text-slate-900 font-mono text-[11px] font-bold flex items-center justify-center shadow-[0_1px_2px_rgba(15,23,42,0.05)]">
             M
           </span>
-          <span className="text-[13px] font-bold tracking-[-0.02em] text-slate-900 whitespace-nowrap hidden xl:inline">
+          <span className="text-[14px] font-bold tracking-[-0.02em] text-slate-900 whitespace-nowrap hidden xl:inline">
             MERCHGRID
           </span>
         </div>
 
         <nav
           aria-label="Primary Workspace Views"
-          className="flex items-center liquid-glass-track p-1 rounded-full text-[11px] font-semibold shrink-0"
+          className="flex items-center bg-slate-100/90 p-1 rounded-full text-[11px] font-semibold shrink-0"
         >
           {navItems.map((item) => {
             const active = activePage === item.id;
@@ -185,20 +185,20 @@ export const TopBar: React.FC<TopBarProps> = memo(({
                 type="button"
                 title={item.label}
                 onClick={() => onSwitchPage(item.id)}
-                className={`relative px-2.5 xl:px-3 py-1 rounded-full cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-200 ${
-                  active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
+                className={`relative px-2.5 xl:px-3 py-1.5 rounded-full cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 ${
+                  active
+                    ? 'bg-slate-900 text-white shadow-[0_3px_10px_-3px_rgba(15,23,42,0.45)]'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="liquid-glass-lens absolute inset-0 rounded-full -z-10"
-                  />
-                )}
                 {item.icon}
                 <span>{item.shortLabel}</span>
                 {item.id === 'history' && historyCount > 0 && (
-                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  <span
+                    className={`font-mono text-[10px] tabular-nums ${
+                      active ? 'text-slate-300' : 'text-slate-500'
+                    }`}
+                  >
                     {historyCount}
                   </span>
                 )}
@@ -209,7 +209,7 @@ export const TopBar: React.FC<TopBarProps> = memo(({
       </div>
 
       {/* Center: Season, Buyer, Sampling & Global Search */}
-      <div className="flex items-center gap-1.5 flex-1 max-w-2xl min-w-0 py-0.5 overflow-hidden">
+      <div className="flex items-center gap-1.5 shrink-0 min-w-[150px] md:flex-1 md:shrink md:max-w-2xl md:min-w-0 py-0.5 overflow-hidden">
         <select
           aria-label="Filter by Season"
           value={seasons.includes(selectedSeason) ? selectedSeason : 'ALL'}
@@ -275,7 +275,7 @@ export const TopBar: React.FC<TopBarProps> = memo(({
         </div>
       </div>
 
-      {/* Right: Notification Bell + Tactile macOS Pill Actions */}
+      {/* Right: Reference-Style Circular Controls (Alert Bell, Add, Cloud Sync, Owner, Upload/Export) */}
       <div className="flex items-center gap-1.5 shrink-0">
         <div className="relative">
           <button
@@ -285,15 +285,16 @@ export const TopBar: React.FC<TopBarProps> = memo(({
             aria-label={`Live Pickup and ETA Alerts (${alerts.length})`}
             aria-expanded={notifOpen}
             title="Live Pickup & ETA Alerts"
-            className="relative h-[32px] px-3 rounded-full mac-btn-glass text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            className={`relative h-9 px-3 rounded-full flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 border transition-colors ${
+              alerts.length > 0
+                ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-600'
+                : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+            }`}
           >
             <Bell className="w-3.5 h-3.5" />
-            <span className="font-mono text-[11px] font-bold text-slate-800 tabular-nums">
+            <span className="font-mono text-[12px] font-bold tabular-nums">
               {alerts.length}
             </span>
-            {alerts.length > 0 && (
-              <span className="w-2.5 h-2.5 rounded-full bg-orange-500 orange-dot-pulse absolute -top-0.5 -right-0.5 ring-2 ring-white" />
-            )}
           </button>
 
           {notifMounted && (
@@ -399,63 +400,63 @@ export const TopBar: React.FC<TopBarProps> = memo(({
           <button
             type="button"
             onClick={onQuickAddRow}
-            className="h-[32px] px-2.5 xl:px-3 rounded-full mac-btn-dark text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            title="Add Row"
+            className="h-9 px-3 rounded-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Row</span>
+            <span className="hidden lg:inline">Add</span>
           </button>
         )}
 
         <button
           type="button"
-          onClick={onOpenImportModal}
-          title="Import Excel"
-          className="h-[32px] px-2.5 xl:px-3 rounded-full mac-btn-glass text-slate-700 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          disabled={cloudBusy}
+          onClick={ownerName ? onManualSyncCloud : onOpenNameModal}
+          title={
+            ownerName
+              ? `Sync ${ownerName}'s Cloud Drive with server`
+              : 'Enter your Name to connect Cloud Drive'
+          }
+          aria-label={cloudBusy ? 'Syncing Cloud Drive' : ownerName ? 'Sync Cloud Drive' : 'Connect Cloud Drive'}
+          className="w-9 h-9 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 disabled:opacity-50 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
         >
-          <Upload className="w-3.5 h-3.5 text-[#0071e3]" />
-          <span className="hidden md:inline">Import</span>
+          <Cloud className={`w-4 h-4 ${cloudBusy ? 'animate-pulse' : ''}`} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenNameModal}
+          title={
+            ownerName
+              ? `Active Cloud Drive: ${ownerName} — Click to switch Name or Drive`
+              : 'Enter your Name to open your personal Cloud Drive'
+          }
+          aria-label={ownerName ? `Cloud Drive Owner: ${ownerName}` : 'Enter your Name'}
+          className="h-9 px-2.5 rounded-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap max-w-[125px] shrink-0 transition-colors"
+        >
+          <UserCheck className="w-4 h-4 text-slate-700 shrink-0" />
+          <span className="truncate hidden xl:inline">{ownerName || 'Name'}</span>
         </button>
 
         <button
           type="button"
           onClick={onExportActivePage}
           title="Export .xlsx"
-          className="h-[32px] px-2.5 xl:px-3 rounded-full mac-btn-emerald text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          aria-label="Export .xlsx"
+          className="w-9 h-9 rounded-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
         >
-          <Download className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Export</span>
+          <Download className="w-4 h-4" />
         </button>
 
-        {/* Named Cloud Drive Identity & Sync Controls (Zero Gmail Required) */}
-        <div className="flex items-center gap-1 liquid-glass-track p-0.5 rounded-full shrink-0">
-          <button
-            type="button"
-            onClick={onOpenNameModal}
-            title={
-              ownerName
-                ? `Active Cloud Drive: ${ownerName} — Click to switch Name or Drive`
-                : 'Enter your Name to open your personal Cloud Drive'
-            }
-            className="h-[28px] px-2.5 rounded-full mac-btn-glass text-[11px] font-semibold text-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap max-w-[130px]"
-          >
-            <UserCheck className="w-3.5 h-3.5 text-[#0071e3] shrink-0" />
-            <span className="truncate">{ownerName || 'Enter Name'}</span>
-          </button>
-          <button
-            type="button"
-            disabled={cloudBusy}
-            onClick={ownerName ? onManualSyncCloud : onOpenNameModal}
-            title={
-              ownerName
-                ? `Sync ${ownerName}'s Cloud Drive with server`
-                : 'Enter your Name to connect Cloud Drive'
-            }
-            className="h-[28px] px-2.5 rounded-full mac-btn-primary disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <Cloud className="w-3.5 h-3.5" />
-            <span>{cloudBusy ? 'Syncing…' : ownerName ? 'Sync' : 'Drive'}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onOpenImportModal}
+          title="Import Excel"
+          aria-label="Import Excel"
+          className="w-9 h-9 rounded-full bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center cursor-pointer shrink-0 shadow-[0_4px_12px_-4px_rgba(15,23,42,0.5)] transition-all active:scale-[0.97]"
+        >
+          <Upload className="w-4 h-4" />
+        </button>
       </div>
     </header>
   );
